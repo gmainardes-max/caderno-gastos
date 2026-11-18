@@ -64,34 +64,89 @@ object ImportadorSms {
 }
 
 object Avisos {
-    private const val CANAL = "lancamentos"
+    private const val CANAL = "compras"
 
     fun criarCanal(ctx: Context) {
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
+        try { nm.deleteNotificationChannel("lancamentos") } catch (e: Exception) { }
         nm.createNotificationChannel(
-            NotificationChannel(CANAL, "Lançamentos registrados", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel(CANAL, "Compras registradas", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Avisa a cada compra e deixa escolher a categoria"
+            }
         )
     }
 
+    private fun podeAvisar(ctx: Context) = !(Build.VERSION.SDK_INT >= 33 &&
+        ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+
+    private fun abrirApp(ctx: Context, id: String): PendingIntent = PendingIntent.getActivity(
+        ctx, id.hashCode(),
+        Intent(ctx, MainActivity::class.java)
+            .putExtra(MainActivity.EXTRA_ABRIR, id)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    )
+
+    private fun escolher(ctx: Context, id: String, cat: String, n: Int): PendingIntent = PendingIntent.getBroadcast(
+        ctx, id.hashCode() * 31 + n,
+        Intent(ctx, EscolhaCategoria::class.java).putExtra("id", id).putExtra("cat", cat),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    )
+
+    /** Aviso de compra com botões para trocar a categoria na hora. */
     fun registrado(ctx: Context, l: Lanc) {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) return
+        if (!podeAvisar(ctx)) return
         criarCanal(ctx)
-        val abrir = PendingIntent.getActivity(
-            ctx, 0, Intent(ctx, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        val titulo = (if (l.tipo == Tipo.ENTRADA) "Entrada de " else "Gasto de ") + reais(l.valor)
+        val c = Cats.get(l.cat)
+        val horas = Conselhos.horasDeTrabalho(l.valor, Repo.plano.value.renda)
+        val b = NotificationCompat.Builder(ctx, CANAL)
+            .setSmallIcon(R.drawable.ic_stat)
+            .setContentTitle("${reais(l.valor)} · ${l.desc}")
+            .setContentIntent(abrirApp(ctx, l.id))
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+        if (l.tipo == Tipo.ENTRADA) {
+            b.setContentTitle("Entrada de ${reais(l.valor)}").setContentText(l.desc)
+        } else {
+            val texto = "Anotei em ${c.nome}" + (if (l.fixo) " (gasto fixo)" else "") + ". É outra coisa? Escolha abaixo."
+            b.setContentText(texto)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(
+                    texto + (horas?.let { "\nCustou $it do seu trabalho." } ?: "")))
+            val alternativas = Repo.categoriasMaisUsadas(excluir = l.cat).take(2)
+            alternativas.forEachIndexed { i, id ->
+                b.addAction(0, Cats.get(id).nome, escolher(ctx, l.id, id, i))
+            }
+            b.addAction(0, "Outra…", abrirApp(ctx, l.id))
+        }
+        try { NotificationManagerCompat.from(ctx).notify(l.id.hashCode(), b.build()) } catch (e: SecurityException) { }
+    }
+
+    fun confirmado(ctx: Context, l: Lanc) {
+        if (!podeAvisar(ctx)) return
         val n = NotificationCompat.Builder(ctx, CANAL)
             .setSmallIcon(R.drawable.ic_stat)
-            .setContentTitle(titulo)
-            .setContentText("${l.desc} · ${Cats.get(l.cat).nome}")
-            .setContentIntent(abrir)
+            .setContentTitle("${reais(l.valor)} · ${l.desc}")
+            .setContentText("Salvo em ${Cats.get(l.cat).nome} ✓")
+            .setContentIntent(abrirApp(ctx, l.id))
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
             .setAutoCancel(true)
+            .setTimeoutAfter(5000)
             .build()
-        try {
-            NotificationManagerCompat.from(ctx).notify(l.id.hashCode(), n)
-        } catch (e: SecurityException) { }
+        try { NotificationManagerCompat.from(ctx).notify(l.id.hashCode(), n) } catch (e: SecurityException) { }
+    }
+}
+
+/** Recebe o toque num botão de categoria da notificação. */
+class EscolhaCategoria : android.content.BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) {
+        Repo.init(ctx.applicationContext)
+        val id = intent.getStringExtra("id") ?: return
+        val cat = intent.getStringExtra("cat") ?: return
+        val l = Repo.itens.value.firstOrNull { it.id == id } ?: return
+        val novo = l.copy(cat = cat)
+        Repo.atualizar(novo, aprender = l.cat != cat)
+        Avisos.confirmado(ctx, novo)
     }
 }

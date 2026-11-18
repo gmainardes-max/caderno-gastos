@@ -14,6 +14,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import java.time.Instant
@@ -23,7 +24,16 @@ import java.time.format.DateTimeFormatter
 
 class MainActivity : ComponentActivity() {
 
+    companion object { const val EXTRA_ABRIR = "abrir" }
+
     private val retomadas = mutableIntStateOf(0)
+    private val abrirId = mutableStateOf<String?>(null)
+    private val mensagem = mutableStateOf<String?>(null)
+    private val lendoPdf = mutableStateOf(false)
+
+    private val escolherPdf = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) importarPdf(uri)
+    }
     private var mesParaExportar: YearMonth = YearMonth.now()
 
     private val pedirSms = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
@@ -56,12 +66,55 @@ class MainActivity : ComponentActivity() {
                         mesParaExportar = mes
                         salvarCsv.launch("gastos-$mes.csv")
                     },
+                    onImportarPdf = { escolherPdf.launch(arrayOf("application/pdf")) },
+                    lendoPdf = lendoPdf.value,
+                    abrirId = abrirId.value,
+                    onAberto = { abrirId.value = null },
+                    mensagem = mensagem.value,
+                    onFecharMensagem = { mensagem.value = null },
                 )
             }
         }
+        tratar(intent)
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) pedirNotificacoes.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        tratar(intent)
+    }
+
+    /** Abre um lançamento vindo da notificação, ou importa um PDF compartilhado. */
+    private fun tratar(i: Intent?) {
+        if (i == null) return
+        i.getStringExtra(EXTRA_ABRIR)?.let { abrirId.value = it; i.removeExtra(EXTRA_ABRIR) }
+        val pdf: Uri? = when (i.action) {
+            Intent.ACTION_SEND -> if (Build.VERSION.SDK_INT >= 33)
+                i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                else @Suppress("DEPRECATION") (i.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri)
+            Intent.ACTION_VIEW -> i.data
+            else -> null
+        }
+        if (pdf != null) {
+            i.action = null
+            importarPdf(pdf)
+        }
+    }
+
+    private fun importarPdf(uri: Uri) {
+        if (lendoPdf.value) return
+        lendoPdf.value = true
+        Thread {
+            val msg = try { ImportadorPdf.importar(applicationContext, uri) }
+                      catch (e: Throwable) { "Não consegui ler esse PDF (${e.javaClass.simpleName})." }
+            runOnUiThread {
+                lendoPdf.value = false
+                mensagem.value = msg
+            }
+        }.start()
     }
 
     override fun onResume() {

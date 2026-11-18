@@ -57,14 +57,14 @@ object Cats {
     /** Palavras que indicam a categoria, procuradas no nome da loja. */
     private val regras: List<Pair<String, List<String>>> = listOf(
         "invest" to listOf("XP INVEST", "BTG", "RICO INVEST", "CLEAR CORRETORA", "NUINVEST", "TESOURO DIRETO", "CORRETORA", "INVESTIMENTO", "APLICACAO"),
-        "trans" to listOf("POSTO", "SHELL", "IPIRANGA", "PETROBRAS", "COMBUST", "UBER", "99 ", "99APP", "ESTACION", "PEDAGIO", "SEM PARAR", "CONECTCAR", "VELOE", "AUTOPECAS", "AUTO PECAS"),
-        "merc" to listOf("CONDOR", "MUFFATO", "ANGELONI", "CARREFOUR", "ATACADAO", "ASSAI", "SUPERMERC", "MERCADO", "FESTVAL", "JACOMAR", "HIPER", "BISTEK", "ATACAD", "HORTIFRUTI", "SACOLAO"),
-        "alim" to listOf("RESTAUR", "LANCHON", "PADARIA", "PANIFIC", "IFOOD", "CAFE", "PIZZ", "BURGER", "MCDONALD", "MC DONALD", "CHURRASC", "SUSHI", "LANCHES", "DOCERIA", "SORVET", "BAR "),
-        "saude" to listOf("DROGA", "FARMA", "PANVEL", "RAIA", "NISSEI", "PACHECO", "CLINICA", "HOSPITAL", "LABORAT", "ODONTO", "UNIMED"),
-        "contas" to listOf("ANTHROPIC", "CLAUDE", "OPENAI", "NETFLIX", "SPOTIFY", "GOOGLE", "APPLE", "AMAZON PRIME", "PRIME VIDEO", "MICROSOFT", "YOUTUBE", "DISNEY", "MAX ", "VIVO", "CLARO", "TIM ", "COPEL", "SANEPAR", "COMPAGAS"),
+        "trans" to listOf("POSTO", "GASPRIME", "SH PARK", "GARAGEM", "ESTAC ", "SHELL", "IPIRANGA", "PETROBRAS", "COMBUST", "UBER", "99 ", "99APP", "ESTACION", "PEDAGIO", "SEM PARAR", "CONECTCAR", "VELOE", "AUTOPECAS", "AUTO PECAS"),
+        "merc" to listOf("CONDOR", "MERCADAO", "CARNES", "ITALO SUPER", "MARKET4U", "ACOUGUE", "MUFFATO", "ANGELONI", "CARREFOUR", "ATACADAO", "ASSAI", "SUPERMERC", "MERCADO", "FESTVAL", "JACOMAR", "HIPER", "BISTEK", "ATACAD", "HORTIFRUTI", "SACOLAO"),
+        "alim" to listOf("RESTAUR", "BRASERO", "GRILL", "IFD*", "DOCE ", "FELICID", "BENDITA", "LANCHON", "PADARIA", "PANIFIC", "IFOOD", "CAFE", "PIZZ", "BURGER", "MCDONALD", "MC DONALD", "CHURRASC", "SUSHI", "LANCHES", "DOCERIA", "SORVET", "BAR "),
+        "saude" to listOf("DROGA", "AMIL", "ASSISTENCIA MEDI", "MEDICAL", "DERMO", "ACADEMIA", "SUPLEMENTO", "FARMA", "PANVEL", "RAIA", "NISSEI", "PACHECO", "CLINICA", "HOSPITAL", "LABORAT", "ODONTO", "UNIMED"),
+        "contas" to listOf("ANTHROPIC", "TELEFON", "TARIFA", "TRIBUTO", "DARF", "CREA", "ENCARGO", "ANUIDADE", "SEGURO", "PRUDENT", "AMAZONPRIME", "CLAUDE", "OPENAI", "NETFLIX", "SPOTIFY", "GOOGLE", "APPLE", "AMAZON PRIME", "PRIME VIDEO", "MICROSOFT", "YOUTUBE", "DISNEY", "MAX ", "VIVO", "CLARO", "TIM ", "COPEL", "SANEPAR", "COMPAGAS"),
         "obra" to listOf("LEROY", "QUERO QUERO", "QUERO-QUERO", "QUEROQUERO", "TELHA NORTE", "MADEIR", "CONSTRU", "MATERIAIS", "CIMENTO", "FERRAGENS", "TINTAS", "ELETRIC", "HIDRAUL", "VEDACIT", "IMPERMEAB"),
         "lazer" to listOf("CINEMA", "CINEMARK", "INGRESSO", "STEAM", "PLAYSTATION", "XBOX", "HOTEL", "BOOKING", "AIRBNB", "LATAM", "GOL LINHAS", "AZUL LINHAS", "TEATRO", "PARQUE"),
-        "casa" to listOf("CASAS BAHIA", "MAGAZINE", "MAGALU", "TOK STOK", "TOKSTOK", "ETNA", "CAMICADO", "MOBLY", "AMERICANAS", "SHOPEE", "MERCADOLIVRE", "MERCADO LIVRE"),
+        "casa" to listOf("CASAS BAHIA", "AMAZON BR", "DECOR", "MAGAZINE", "MAGALU", "TOK STOK", "TOKSTOK", "ETNA", "CAMICADO", "MOBLY", "AMERICANAS", "SHOPEE", "MERCADOLIVRE", "MERCADO LIVRE"),
     )
 
     fun porPalavras(lojaMaiuscula: String): String? {
@@ -119,6 +119,17 @@ object Repo {
     }
 
     fun novoId() = UUID.randomUUID().toString()
+
+    /** Categorias de gasto mais usadas nos últimos 90 dias (para os botões da notificação). */
+    @Synchronized
+    fun categoriasMaisUsadas(excluir: String): List<String> {
+        val desde = System.currentTimeMillis() - 90L * 24 * 3600 * 1000
+        val contagem = _itens.value.filter { it.tipo == Tipo.GASTO && it.quando >= desde }
+            .groupingBy { it.cat }.eachCount()
+        val padrao = listOf("alim", "merc", "trans", "contas", "saude", "lazer", "casa", "obra", "outros")
+        return (contagem.entries.sortedByDescending { it.value }.map { it.key } + padrao)
+            .distinct().filter { it != excluir && it != "receita" && it != "invest" }
+    }
 
     @Synchronized
     fun ehLojaFixa(chaveLoja: String?) = chaveLoja != null && chaveLoja in lojasFixas

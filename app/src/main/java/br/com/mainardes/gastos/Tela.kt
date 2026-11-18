@@ -50,6 +50,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -132,6 +133,12 @@ fun TelaPrincipal(
     onAtivarLeitura: () -> Unit,
     onImportarSms: () -> Unit,
     onExportar: (YearMonth) -> Unit,
+    onImportarPdf: () -> Unit,
+    lendoPdf: Boolean,
+    abrirId: String?,
+    onAberto: () -> Unit,
+    mensagem: String?,
+    onFecharMensagem: () -> Unit,
 ) {
     val itens by Repo.itens.collectAsState()
     val plano by Repo.plano.collectAsState()
@@ -150,6 +157,16 @@ fun TelaPrincipal(
     val lista = doMes.filter { filtro == null || it.cat == filtro }.sortedByDescending { it.quando }
     val porDia = lista.groupBy { dataDe(it.quando).toLocalDate() }
     val cs = MaterialTheme.colorScheme
+
+    LaunchedEffect(abrirId, itens) {
+        if (abrirId != null) {
+            itens.firstOrNull { it.id == abrirId }?.let {
+                mes = YearMonth.from(dataDe(it.quando))
+                editando = it
+            }
+            onAberto()
+        }
+    }
 
     Scaffold(
         containerColor = cs.background,
@@ -188,9 +205,15 @@ fun TelaPrincipal(
                 }
             }
             item {
-                Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.Center) {
-                    if (sms) TextButton(onClick = onImportarSms) { Text("Buscar nos SMS") }
-                    if (doMes.isNotEmpty()) TextButton(onClick = { onExportar(mes) }) { Text("Baixar planilha") }
+                Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    OutlinedButton(onClick = onImportarPdf, enabled = !lendoPdf) {
+                        Text(if (lendoPdf) "Lendo o PDF…" else "Importar fatura ou extrato (PDF)")
+                    }
+                    Row(horizontalArrangement = Arrangement.Center) {
+                        if (sms) TextButton(onClick = onImportarSms) { Text("Buscar nos SMS") }
+                        if (doMes.isNotEmpty()) TextButton(onClick = { onExportar(mes) }) { Text("Baixar planilha") }
+                    }
                 }
             }
         }
@@ -198,6 +221,14 @@ fun TelaPrincipal(
 
     if (novo || editando != null) {
         Editor(editando, mes) { novo = false; editando = null }
+    }
+    if (mensagem != null) {
+        AlertDialog(
+            onDismissRequest = onFecharMensagem,
+            title = { Text("Importação") },
+            text = { Text(mensagem) },
+            confirmButton = { TextButton(onClick = onFecharMensagem) { Text("OK") } },
+        )
     }
     if (editarNumeros) {
         DialogoNumeros(plano) { editarNumeros = false }
@@ -388,7 +419,7 @@ private fun LimiteCartao(m: Metricas, fechamento: Int) {
     Painel {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Limite do cartão", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("Teto do cartão", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 Text("${(p * 100).toInt()}%", color = cor, fontWeight = FontWeight.Bold,
                     style = TextStyle(fontFeatureSettings = "tnum"))
             }
@@ -405,7 +436,7 @@ private fun LimiteCartao(m: Metricas, fechamento: Int) {
             Text(
                 (if (fechamento in 1..28) "Compras desde ${m.cartaoDesde.format(DateTimeFormatter.ofPattern("dd/MM"))}, quando a fatura virou. "
                  else "Compras deste mês. Informe o dia de fechamento em Meus números para seguir a fatura. ") +
-                    "Parcelas de meses anteriores não aparecem nos SMS.",
+                    "Importe a fatura em PDF para incluir as parcelas antigas.",
                 style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
             )
         }
@@ -521,7 +552,12 @@ private fun Linha(l: Lanc, onClick: () -> Unit) {
         c.nome,
         if (l.fixo) "fixo" else null,
         l.cartao?.let { "cartão $it" },
-        if (l.origem == "manual") null else "%02d:%02d".format(hora.hour, hora.minute),
+        when (l.origem) {
+            "sms", "notificacao" -> "%02d:%02d".format(hora.hour, hora.minute)
+            "fatura" -> "fatura"
+            "extrato" -> "extrato"
+            else -> null
+        },
     ).joinToString(" · ")
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(cs.surface)
@@ -681,7 +717,7 @@ private fun DialogoNumeros(atual: Plano, onFechar: () -> Unit) {
                 Campo("Renda por mês (R$)", renda) { renda = it }
                 Campo("Gastos fixos por mês (R$)", fixos) { fixos = it }
                 Campo("Meta para investir por mês (R$, opcional)", meta) { meta = it }
-                Campo("Limite do cartão (R$)", limite) { limite = it }
+                Campo("Seu teto de gastos no cartão (R$)", limite) { limite = it }
                 Campo("Dia de fechamento da fatura (opcional)", fechamento, KeyboardType.Number) { fechamento = it }
                 if (erro.isNotEmpty()) Text(erro, color = MaterialTheme.colorScheme.error)
             }
