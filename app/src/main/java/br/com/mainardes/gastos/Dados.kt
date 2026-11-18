@@ -33,6 +33,8 @@ data class Plano(
     val limiteCartao: Long = 800_000,
     val fechamento: Int = 0,      // dia de fechamento da fatura; 0 = mês corrido
     val metaInvestir: Long = 0,
+    val investido: Long = 810_588,              // total já investido (informado por você)
+    val investidoDesde: Long = 1_794_970_800_000, // a partir de quando somar os novos investimentos
 )
 
 data class Cat(val id: String, val nome: String, val cor: Long)
@@ -110,6 +112,8 @@ object Repo {
             limiteCartao = prefs.getLong("limiteCartao", p.limiteCartao),
             fechamento = prefs.getInt("fechamento", p.fechamento),
             metaInvestir = prefs.getLong("metaInvestir", p.metaInvestir),
+            investido = prefs.getLong("investido", p.investido),
+            investidoDesde = prefs.getLong("investidoDesde", p.investidoDesde),
         )
         aprendidas = try {
             val o = JSONObject(prefs.getString("aprendidas", "{}") ?: "{}")
@@ -138,7 +142,8 @@ object Repo {
     fun definirPlano(p: Plano) {
         _plano.value = p
         prefs.edit().putLong("renda", p.renda).putLong("fixos", p.fixos).putLong("limiteCartao", p.limiteCartao)
-            .putInt("fechamento", p.fechamento).putLong("metaInvestir", p.metaInvestir).apply()
+            .putInt("fechamento", p.fechamento).putLong("metaInvestir", p.metaInvestir)
+            .putLong("investido", p.investido).putLong("investidoDesde", p.investidoDesde).apply()
     }
 
     @Synchronized

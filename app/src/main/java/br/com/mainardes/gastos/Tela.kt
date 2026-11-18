@@ -191,6 +191,7 @@ fun TelaPrincipal(
             if (!leitura || !sms) item { Configuracao(leitura, sms, onAtivarLeitura, onImportarSms) }
             item { ConselhoDoDia(m) }
             item { PlanoDoMes(m) { editarNumeros = true } }
+            item { Investido(m) { editarNumeros = true } }
             if (m.ehMesAtual && m.cartaoLimite > 0) item { LimiteCartao(m, plano.fechamento) }
             if (m.diasPassados > 0) item { Ritmo(m, gastos.maxOfOrNull { it.valor } ?: 0L) }
             if (gastos.isNotEmpty()) item {
@@ -391,6 +392,43 @@ private fun PlanoDoMes(m: Metricas, onAjustar: () -> Unit) {
                         else "Meta de investir ${reais0(m.meta)}: os gastos variáveis já passaram o que a meta permite.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = if (ok) cs.onPrimaryContainer else cs.error,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Investido(m: Metricas, onAjustar: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val azul = Color(0xFF0F5C8C)
+    Painel {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(azul))
+                Spacer(Modifier.width(8.dp))
+                Text("TOTAL INVESTIDO", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,
+                    letterSpacing = 1.sp, modifier = Modifier.weight(1f))
+                TextButton(onClick = onAjustar) { Text("Atualizar") }
+            }
+            Text(reais(m.totalInvestido),
+                style = TextStyle(fontSize = 28.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"))
+            if (m.investidoDepois > 0) {
+                Text("Inclui ${reais0(m.investidoDepois)} que você lançou como Investimento depois.",
+                    style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+            }
+            m.mesesDeReserva?.let { meses ->
+                Text(
+                    "Cobre %.1f meses do seu custo de vida (fixos + variáveis).".format(meses).replace('.', ','),
+                    style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant,
+                )
+            }
+            if (m.ehMesAtual && m.paraInvestirProjetado > 0) {
+                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(cs.primaryContainer).padding(10.dp)) {
+                    Text(
+                        "Se investir a sobra deste mês, vai para ${reais0(m.totalInvestido + m.paraInvestirProjetado)}.",
+                        style = MaterialTheme.typography.bodyMedium, color = cs.onPrimaryContainer,
                     )
                 }
             }
@@ -708,6 +746,7 @@ private fun DialogoNumeros(atual: Plano, onFechar: () -> Unit) {
     var limite by remember { mutableStateOf(fmt(atual.limiteCartao)) }
     var fechamento by remember { mutableStateOf(if (atual.fechamento > 0) atual.fechamento.toString() else "") }
     var meta by remember { mutableStateOf(fmt(atual.metaInvestir)) }
+    var investido by remember { mutableStateOf(fmt(atual.investido)) }
     var erro by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onFechar,
@@ -716,6 +755,7 @@ private fun DialogoNumeros(atual: Plano, onFechar: () -> Unit) {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Campo("Renda por mês (R$)", renda) { renda = it }
                 Campo("Gastos fixos por mês (R$)", fixos) { fixos = it }
+                Campo("Total já investido hoje (R$)", investido) { investido = it }
                 Campo("Meta para investir por mês (R$, opcional)", meta) { meta = it }
                 Campo("Seu teto de gastos no cartão (R$)", limite) { limite = it }
                 Campo("Dia de fechamento da fatura (opcional)", fechamento, KeyboardType.Number) { fechamento = it }
@@ -735,6 +775,9 @@ private fun DialogoNumeros(atual: Plano, onFechar: () -> Unit) {
                             limiteCartao = lerValor(limite) ?: 0,
                             fechamento = dia,
                             metaInvestir = lerValor(meta) ?: 0,
+                            investido = lerValor(investido) ?: 0,
+                            investidoDesde = if ((lerValor(investido) ?: 0) != atual.investido) System.currentTimeMillis()
+                                             else atual.investidoDesde,
                         )
                     )
                     onFechar()

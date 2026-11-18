@@ -26,6 +26,9 @@ data class Metricas(
     val cartaoUsado: Long,
     val cartaoLimite: Long,
     val cartaoDesde: LocalDate,
+    val totalInvestido: Long,       // informado + investimentos lançados depois
+    val investidoDepois: Long,      // investimentos lançados desde que o total foi informado
+    val mesesDeReserva: Double?,    // quantos meses do seu custo de vida o investido cobre
 )
 
 object Calculo {
@@ -76,6 +79,11 @@ object Calculo {
             it.tipo == Tipo.GASTO && it.cartao != null && !dia(it.quando).isBefore(desde)
         }.sumOf { it.valor }
 
+        val depois = todos.filter { it.tipo == Tipo.GASTO && it.cat == "invest" && it.quando >= p.investidoDesde }
+            .sumOf { it.valor }
+        val custoMes = p.fixos + projetadas.coerceAtLeast(variaveis)
+        val meses = if (custoMes > 0) (p.investido + depois).toDouble() / custoMes else null
+
         return Metricas(
             renda = p.renda, fixos = p.fixos, variaveis = variaveis, investido = investido,
             paraInvestir = paraInvestir, livre = paraInvestir - investido,
@@ -84,6 +92,7 @@ object Calculo {
             taxaProjetada = taxa, meta = p.metaInvestir, porDiaParaMeta = porDia,
             mesPassadoMesmoDia = mesPassado,
             cartaoUsado = cartao, cartaoLimite = p.limiteCartao, cartaoDesde = desde,
+            totalInvestido = p.investido + depois, investidoDepois = depois, mesesDeReserva = meses,
         )
     }
 }
