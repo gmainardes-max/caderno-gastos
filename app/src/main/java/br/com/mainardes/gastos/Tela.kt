@@ -172,6 +172,7 @@ fun TelaPrincipal(
                     proximo = { mes = mes.plusMonths(1); filtro = null })
             }
             if (!leitura || !sms) item { Configuracao(leitura, sms, onAtivarLeitura, onImportarSms) }
+            item { ConselhoDoDia(m) }
             item { PlanoDoMes(m) { editarNumeros = true } }
             if (m.ehMesAtual && m.cartaoLimite > 0) item { LimiteCartao(m, plano.fechamento) }
             if (m.diasPassados > 0) item { Ritmo(m, gastos.maxOfOrNull { it.valor } ?: 0L) }
@@ -270,6 +271,40 @@ private fun Passo(n: Int, titulo: String, texto: String, feito: Boolean, botao: 
             Text(texto, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
         }
         if (!feito) Button(onClick = onClick) { Text(botao) }
+    }
+}
+
+@Composable
+private fun ConselhoDoDia(m: Metricas) {
+    val escuro = isSystemInDarkTheme()
+    val fundo = if (escuro) Color(0xFF1B3A2C) else Color(0xFF14513A)
+    val texto = Color(0xFFF1F7F3)
+    val suave = Color(0xFFB9D7C8)
+    var avanco by remember { mutableStateOf(0) }
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(fundo)
+            .clickable { avanco++ }.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("CONSELHO DO DIA", color = suave, style = MaterialTheme.typography.labelSmall,
+                letterSpacing = 1.sp, modifier = Modifier.weight(1f))
+            Text("toque para outro", color = suave, style = MaterialTheme.typography.labelSmall)
+        }
+        Text("\u201C", color = Color(0xFFE8A35C), fontSize = 44.sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier.height(30.dp))
+        Text(Conselhos.doDia(avanco = avanco), color = texto, fontSize = 19.sp, lineHeight = 26.sp,
+            fontWeight = FontWeight.SemiBold)
+        val horas = Conselhos.horasDeTrabalho(m.variaveis, m.renda)
+        if (horas != null) {
+            Spacer(Modifier.height(4.dp))
+            Box(Modifier.fillMaxWidth().height(1.dp).background(suave.copy(alpha = .3f)))
+            Spacer(Modifier.height(2.dp))
+            Text(
+                "Este mês seus gastos variáveis já custaram $horas do seu trabalho.",
+                color = suave, style = MaterialTheme.typography.bodyMedium,
+            )
+        }
     }
 }
 
@@ -579,6 +614,12 @@ private fun Editor(orig: Lanc?, mes: YearMonth, onFechar: () -> Unit) {
             OutlinedTextField(data, { data = it }, label = { Text("Data (dd/mm/aaaa)") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.fillMaxWidth())
+            if (orig != null && orig.tipo == Tipo.GASTO) {
+                Conselhos.horasDeTrabalho(orig.valor, Repo.plano.value.renda)?.let { h ->
+                    Text("Esse gasto custou $h do seu trabalho.", style = MaterialTheme.typography.bodyMedium,
+                        color = Ambar, fontWeight = FontWeight.Medium)
+                }
+            }
             if (erro.isNotEmpty()) Text(erro, color = cs.error, style = MaterialTheme.typography.bodyMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (orig != null) {
