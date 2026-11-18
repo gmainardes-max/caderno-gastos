@@ -43,15 +43,15 @@ object Cats {
     val lista = listOf(
         Cat("alim", "Alimentação", 0xFFD9822B),
         Cat("merc", "Mercado", 0xFF3E8E5E),
-        Cat("trans", "Transporte", 0xFF2F6FB3),
+        Cat("trans", "Transporte", 0xFF5B5FC7),
         Cat("casa", "Casa", 0xFF8A5CB8),
         Cat("contas", "Contas e assinaturas", 0xFFC2A11A),
         Cat("saude", "Saúde", 0xFFC8506B),
         Cat("lazer", "Lazer", 0xFF1F9AA6),
         Cat("obra", "Obra e material", 0xFF8B6B4A),
         Cat("outros", "Outros", 0xFF7D8A84),
-        Cat("invest", "Investimento", 0xFF0F5C8C),
-        Cat("receita", "Entrada", 0xFF1E7A57),
+        Cat("invest", "Investimento", 0xFF2E8B57),
+        Cat("receita", "Entrada", 0xFF1D5FA8),
     )
     val gastos get() = lista.filter { it.id != "receita" }
     fun get(id: String) = lista.firstOrNull { it.id == id } ?: lista.first { it.id == "outros" }

@@ -27,12 +27,12 @@ jobs:
         run: gradle assembleRelease --no-daemon --stacktrace
 
       - name: Renomear APK
-        run: cp app/build/outputs/apk/release/app-release.apk CadernoGastos.apk
+        run: cp app/build/outputs/apk/release/app-release.apk ControleFinanceiro.apk
 
       - name: Publicar versão
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ github.run_number }}
-          name: Caderno de Gastos ${{ github.run_number }}
-          files: CadernoGastos.apk
+          name: Controle Financeiro ${{ github.run_number }}
+          files: ControleFinanceiro.apk
           make_latest: true

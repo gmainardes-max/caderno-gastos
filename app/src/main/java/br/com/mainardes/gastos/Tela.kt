@@ -98,29 +98,29 @@ private val zona: ZoneId get() = ZoneId.systemDefault()
 private fun dataDe(ms: Long): LocalDateTime = Instant.ofEpochMilli(ms).atZone(zona).toLocalDateTime()
 private val fmtData = DateTimeFormatter.ofPattern("dd/MM/yyyy")
 
-private val Verde = Color(0xFF1E7A57)
+private val Azul = Color(0xFF1D5FA8)
 private val Ambar = Color(0xFFB86A14)
 
 @Composable
 fun AppTema(content: @Composable () -> Unit) {
     val cores = if (isSystemInDarkTheme()) darkColorScheme(
-        primary = Color(0xFF52C08E), onPrimary = Color(0xFF08130E),
-        primaryContainer = Color(0xFF1B3A2C), onPrimaryContainer = Color(0xFFE6EEEA),
-        secondaryContainer = Color(0xFF1B3A2C), onSecondaryContainer = Color(0xFFE6EEEA),
-        background = Color(0xFF0E1412), onBackground = Color(0xFFE6EEEA),
-        surface = Color(0xFF17201C), onSurface = Color(0xFFE6EEEA),
-        surfaceVariant = Color(0xFF26322D), onSurfaceVariant = Color(0xFF93A59D),
-        surfaceContainerLow = Color(0xFF17201C),
-        outline = Color(0xFF26322D), error = Color(0xFFEE7A70),
+        primary = Color(0xFF7DB3F0), onPrimary = Color(0xFF07182C),
+        primaryContainer = Color(0xFF173452), onPrimaryContainer = Color(0xFFE4ECF5),
+        secondaryContainer = Color(0xFF173452), onSecondaryContainer = Color(0xFFE4ECF5),
+        background = Color(0xFF0C1219), onBackground = Color(0xFFE4ECF5),
+        surface = Color(0xFF151D27), onSurface = Color(0xFFE4ECF5),
+        surfaceVariant = Color(0xFF243140), onSurfaceVariant = Color(0xFF93A4B8),
+        surfaceContainerLow = Color(0xFF151D27),
+        outline = Color(0xFF243140), error = Color(0xFFEE7A70),
     ) else lightColorScheme(
-        primary = Verde, onPrimary = Color.White,
-        primaryContainer = Color(0xFFDDEFE6), onPrimaryContainer = Color(0xFF14211D),
-        secondaryContainer = Color(0xFFDDEFE6), onSecondaryContainer = Color(0xFF14211D),
-        background = Color(0xFFF3F6F4), onBackground = Color(0xFF14211D),
-        surface = Color.White, onSurface = Color(0xFF14211D),
-        surfaceVariant = Color(0xFFDCE4E0), onSurfaceVariant = Color(0xFF5D6E67),
+        primary = Azul, onPrimary = Color.White,
+        primaryContainer = Color(0xFFDCE8F7), onPrimaryContainer = Color(0xFF13202F),
+        secondaryContainer = Color(0xFFDCE8F7), onSecondaryContainer = Color(0xFF13202F),
+        background = Color(0xFFF2F5F9), onBackground = Color(0xFF13202F),
+        surface = Color.White, onSurface = Color(0xFF13202F),
+        surfaceVariant = Color(0xFFD8E1EC), onSurfaceVariant = Color(0xFF5A6879),
         surfaceContainerLow = Color.White,
-        outline = Color(0xFFDCE4E0), error = Color(0xFFBF3B33),
+        outline = Color(0xFFD8E1EC), error = Color(0xFFBF3B33),
     )
     MaterialTheme(colorScheme = cores, content = content)
 }
@@ -239,7 +239,7 @@ fun TelaPrincipal(
 @Composable
 private fun Cabecalho(mes: YearMonth, anterior: () -> Unit, proximo: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("Caderno de Gastos", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+        Text("Controle Financeiro", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
             modifier = Modifier.weight(1f))
         TextButton(onClick = anterior) { Text("‹", fontSize = 22.sp) }
         Text(
@@ -282,7 +282,7 @@ private fun Configuracao(leitura: Boolean, sms: Boolean, onAtivar: () -> Unit, o
                 "Busca as compras que já estão nos seus SMS.",
                 feito = sms, botao = "Importar", onClick = onSms)
             Text(
-                "Se o Android avisar \"Configuração restrita\": abra Configurações › Apps › Caderno de Gastos, " +
+                "Se o Android avisar \"Configuração restrita\": abra Configurações › Apps › Controle Financeiro, " +
                     "toque nos três pontinhos ⋮ e em \"Permitir configurações restritas\". Depois tente de novo.",
                 style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
             )
@@ -309,9 +309,9 @@ private fun Passo(n: Int, titulo: String, texto: String, feito: Boolean, botao: 
 @Composable
 private fun ConselhoDoDia(m: Metricas) {
     val escuro = isSystemInDarkTheme()
-    val fundo = if (escuro) Color(0xFF1B3A2C) else Color(0xFF14513A)
-    val texto = Color(0xFFF1F7F3)
-    val suave = Color(0xFFB9D7C8)
+    val fundo = if (escuro) Color(0xFF173452) else Color(0xFF123F72)
+    val texto = Color(0xFFF0F5FB)
+    val suave = Color(0xFFB8CDE8)
     var avanco by remember { mutableStateOf(0) }
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(fundo)
@@ -345,7 +345,7 @@ private fun PlanoDoMes(m: Metricas, onAjustar: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val corFixos = Color(0xFF7D8A84)
     val corVar = Color(0xFFD9822B)
-    val corInv = Color(0xFF0F5C8C)
+    val corInv = Color(0xFF2E8B57)
     Painel {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -402,11 +402,11 @@ private fun PlanoDoMes(m: Metricas, onAjustar: () -> Unit) {
 @Composable
 private fun Investido(m: Metricas, onAjustar: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    val azul = Color(0xFF0F5C8C)
+    val corInvest = Color(0xFF2E8B57)
     Painel {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(azul))
+                Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(corInvest))
                 Spacer(Modifier.width(8.dp))
                 Text("TOTAL INVESTIDO", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,
                     letterSpacing = 1.sp, modifier = Modifier.weight(1f))

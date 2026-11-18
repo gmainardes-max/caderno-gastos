@@ -1,4 +1,4 @@
-# Caderno de Gastos
+# Controle Financeiro
 
 App Android pessoal que registra sozinho os gastos a partir dos avisos do Bradesco:
 
@@ -12,9 +12,9 @@ Os dados ficam só no celular.
 
 ## Como instalar
 
-1. Abra a página de **Releases** deste repositório no celular (logado no GitHub) e baixe `CadernoGastos.apk` da versão mais recente.
+1. Abra a página de **Releases** deste repositório no celular (logado no GitHub) e baixe `ControleFinanceiro.apk` da versão mais recente.
 2. Toque no arquivo e permita "instalar apps desta fonte" quando o Android pedir.
 3. Abra o app e siga o quadro verde: **Permitir** a leitura de notificações e **Importar** os SMS.
-4. Se aparecer "Configuração restrita": Configurações › Apps › Caderno de Gastos › ⋮ › **Permitir configurações restritas**, e tente de novo.
+4. Se aparecer "Configuração restrita": Configurações › Apps › Controle Financeiro › ⋮ › **Permitir configurações restritas**, e tente de novo.
 
 Cada envio para a branch `main` gera uma nova versão automaticamente (GitHub Actions). As novas versões instalam por cima, sem perder os dados.

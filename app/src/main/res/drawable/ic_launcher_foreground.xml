@@ -1,13 +1,21 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <!-- caderno -->
+    <group android:scaleX="0.78" android:scaleY="0.78" android:pivotX="54" android:pivotY="54"
+        android:translateX="-4" android:translateY="2">
+    <!-- moedas -->
+    <path android:fillColor="#F5C451" android:pathData="M30,70a12,4.5 0 1,0 24,0v6a12,4.5 0 1,1 -24,0z" />
+    <path android:fillColor="#FFD873" android:pathData="M30,70a12,4.5 0 1,1 24,0a12,4.5 0 1,1 -24,0z" />
+    <path android:fillColor="#F5C451" android:pathData="M30,61a12,4.5 0 1,0 24,0v6a12,4.5 0 1,1 -24,0z" />
+    <path android:fillColor="#FFD873" android:pathData="M30,61a12,4.5 0 1,1 24,0a12,4.5 0 1,1 -24,0z" />
+    <path android:fillColor="#F5C451" android:pathData="M30,52a12,4.5 0 1,0 24,0v6a12,4.5 0 1,1 -24,0z" />
+    <path android:fillColor="#FFD873" android:pathData="M30,52a12,4.5 0 1,1 24,0a12,4.5 0 1,1 -24,0z" />
+    <!-- barras -->
+    <path android:fillColor="#BFD6F2" android:pathData="M58,64h7v14h-7z" />
+    <path android:fillColor="#DCE8F7" android:pathData="M68,56h7v22h-7z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M78,46h7v32h-7z" />
+    <!-- seta -->
     <path android:fillColor="#FFFFFF"
-        android:pathData="M36,30h36a4,4 0 0,1 4,4v40a4,4 0 0,1 -4,4h-36a4,4 0 0,1 -4,-4v-40a4,4 0 0,1 4,-4z" />
-    <!-- linhas -->
-    <path android:fillColor="#1E7A57" android:pathData="M41,42h16v3h-16z" />
-    <path android:fillColor="#1E7A57" android:pathData="M41,50h22v3h-22z" />
-    <path android:fillColor="#1E7A57" android:pathData="M41,58h12v3h-12z" />
-    <!-- valor -->
-    <path android:fillColor="#D9822B" android:pathData="M59,58h8v8h-8z" />
+        android:pathData="M56,52l12,-10l7,6l8,-9l-3.5,-2.5h11v11l-3,-3.5l-12.5,13.5l-7,-6l-10,8.5z" />
+    </group>
 </vector>
