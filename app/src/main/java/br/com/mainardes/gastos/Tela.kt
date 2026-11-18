@@ -30,6 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -147,6 +148,8 @@ fun TelaPrincipal(
     var editando by remember { mutableStateOf<Lanc?>(null) }
     var novo by remember { mutableStateOf(false) }
     var editarNumeros by remember { mutableStateOf(false) }
+    var gerenciarCats by remember { mutableStateOf(false) }
+    val cats by Cats.todas.collectAsState()
     val leitura = remember(retomadas) { leituraAtiva() }
     val sms = remember(retomadas) { smsPermitido() }
 
@@ -213,6 +216,7 @@ fun TelaPrincipal(
                     }
                     Row(horizontalArrangement = Arrangement.Center) {
                         if (sms) TextButton(onClick = onImportarSms) { Text("Buscar nos SMS") }
+                        TextButton(onClick = { gerenciarCats = true }) { Text("Categorias") }
                         if (doMes.isNotEmpty()) TextButton(onClick = { onExportar(mes) }) { Text("Baixar planilha") }
                     }
                 }
@@ -230,6 +234,9 @@ fun TelaPrincipal(
             text = { Text(mensagem) },
             confirmButton = { TextButton(onClick = onFecharMensagem) { Text("OK") } },
         )
+    }
+    if (gerenciarCats) {
+        GerenciarCategorias(cats) { gerenciarCats = false }
     }
     if (editarNumeros) {
         DialogoNumeros(plano) { editarNumeros = false }
@@ -515,6 +522,7 @@ private fun Numero(rotulo: String, valor: String, modifier: Modifier, cor: Color
 
 @Composable
 private fun Categorias(gastos: List<Lanc>, total: Long, filtro: String?, onToque: (String) -> Unit) {
+    val todas by Cats.todas.collectAsState()
     val cs = MaterialTheme.colorScheme
     val soma = gastos.groupBy { it.cat }.mapValues { (_, v) -> v.sumOf { it.valor } }
         .toList().sortedByDescending { it.second }
@@ -527,7 +535,7 @@ private fun Categorias(gastos: List<Lanc>, total: Long, filtro: String?, onToque
                     style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
             }
             soma.forEach { (id, v) ->
-                val c = Cats.get(id)
+                val c = todas.firstOrNull { it.id == id } ?: Cats.get(id)
                 Column(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
                         .background(if (filtro == id) cs.primaryContainer else Color.Transparent)
@@ -584,7 +592,8 @@ private fun CabecalhoDia(dia: LocalDate, ls: List<Lanc>) {
 @Composable
 private fun Linha(l: Lanc, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    val c = Cats.get(l.cat)
+    val todas by Cats.todas.collectAsState()
+    val c = todas.firstOrNull { it.id == l.cat } ?: Cats.get(l.cat)
     val hora = dataDe(l.quando).toLocalTime()
     val detalhe = listOfNotNull(
         c.nome,
@@ -632,6 +641,8 @@ private fun Editor(orig: Lanc?, mes: YearMonth, onFechar: () -> Unit) {
     var tipo by remember { mutableStateOf(orig?.tipo ?: Tipo.GASTO) }
     var cat by remember { mutableStateOf(orig?.cat ?: "alim") }
     var fixo by remember { mutableStateOf(orig?.fixo ?: false) }
+    var criarCat by remember { mutableStateOf(false) }
+    val catsEditor by Cats.todas.collectAsState()
     var data by remember { mutableStateOf(dataDe(inicio).format(fmtData)) }
     var erro by remember { mutableStateOf("") }
     var confirmar by remember { mutableStateOf(false) }
@@ -670,7 +681,7 @@ private fun Editor(orig: Lanc?, mes: YearMonth, onFechar: () -> Unit) {
             if (tipo == Tipo.GASTO) {
                 Text("Categoria", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Cats.gastos.forEach { c ->
+                    catsEditor.filter { it.id != "receita" && (!it.oculta || it.id == cat) }.forEach { c ->
                         FilterChip(
                             selected = cat == c.id, onClick = { cat = c.id },
                             label = { Text(c.nome) },
@@ -679,6 +690,7 @@ private fun Editor(orig: Lanc?, mes: YearMonth, onFechar: () -> Unit) {
                             },
                         )
                     }
+                    AssistChip(onClick = { criarCat = true }, label = { Text("+ Nova categoria") })
                 }
                 if (orig?.chaveLoja != null && orig.tipo == Tipo.GASTO) {
                     Text("O que você mudar aqui (categoria ou fixo) vale também para as próximas compras em ${orig.desc}.",
@@ -736,6 +748,112 @@ private fun Editor(orig: Lanc?, mes: YearMonth, onFechar: () -> Unit) {
             }
         }
     }
+    if (criarCat) {
+        DialogoCategoria(null, onSalva = { cat = it.id }) { criarCat = false }
+    }
+}
+
+@Composable
+private fun GerenciarCategorias(cats: List<Cat>, onFechar: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val estado = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var editando by remember { mutableStateOf<Cat?>(null) }
+    var nova by remember { mutableStateOf(false) }
+    ModalBottomSheet(onDismissRequest = onFechar, sheetState = estado, containerColor = cs.surface) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Categorias", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Button(onClick = { nova = true }) { Text("+ Nova") }
+            }
+            Text("Toque numa categoria para mudar o nome ou a cor.", style = MaterialTheme.typography.bodySmall,
+                color = cs.onSurfaceVariant, modifier = Modifier.padding(bottom = 8.dp))
+            cats.filter { it.id != "receita" }.forEach { c ->
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { editando = c }.padding(vertical = 10.dp, horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)).background(Color(c.cor)), contentAlignment = Alignment.Center) {
+                        Text(c.nome.take(2), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Text(c.nome, modifier = Modifier.weight(1f), color = if (c.oculta) cs.onSurfaceVariant else cs.onSurface)
+                    Text(
+                        when { c.oculta -> "oculta"; c.propria -> "sua"; else -> "" },
+                        style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+    if (nova || editando != null) {
+        DialogoCategoria(editando) { nova = false; editando = null }
+    }
+}
+
+/** Criar (atual = null) ou editar uma categoria. Devolve a categoria salva. */
+@Composable
+fun DialogoCategoria(atual: Cat?, onSalva: (Cat) -> Unit = {}, onFechar: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    var nome by remember { mutableStateOf(atual?.nome ?: "") }
+    var cor by remember { mutableStateOf(atual?.cor ?: (Cats.paleta.firstOrNull { p -> Cats.lista.none { it.cor == p } } ?: Cats.paleta[0])) }
+    var oculta by remember { mutableStateOf(atual?.oculta ?: false) }
+    var confirmar by remember { mutableStateOf(false) }
+    var erro by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onFechar,
+        title = { Text(if (atual == null) "Nova categoria" else "Editar categoria") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(nome, { nome = it.take(28) }, label = { Text("Nome") }, singleLine = true,
+                    placeholder = { Text("Ex.: Mainardes Engenharia, Pet, Viagem") }, modifier = Modifier.fillMaxWidth())
+                Text("Cor", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Cats.paleta.forEach { p ->
+                        Box(
+                            Modifier.size(32.dp).clip(RoundedCornerShape(16.dp)).background(Color(p))
+                                .clickable { cor = p },
+                            contentAlignment = Alignment.Center,
+                        ) { if (p == cor) Text("✓", color = Color.White, fontWeight = FontWeight.Bold) }
+                    }
+                }
+                if (atual != null && !atual.propria && !Cats.essencial(atual.id)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Ocultar das opções", fontWeight = FontWeight.Medium)
+                            Text("Os lançamentos antigos continuam nela.", style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant)
+                        }
+                        Switch(checked = oculta, onCheckedChange = { oculta = it })
+                    }
+                }
+                if (atual != null && atual.propria) {
+                    OutlinedButton(
+                        onClick = { if (!confirmar) confirmar = true else { Repo.excluirCategoria(atual.id); onFechar() } },
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = cs.error),
+                    ) { Text(if (confirmar) "Confirmar: os lançamentos vão para Outros" else "Excluir categoria") }
+                }
+                if (erro.isNotEmpty()) Text(erro, color = cs.error)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val n = nome.trim()
+                when {
+                    n.isEmpty() -> erro = "Dê um nome para a categoria."
+                    Cats.lista.any { it.nome.equals(n, ignoreCase = true) && it.id != atual?.id } -> erro = "Já existe uma categoria com esse nome."
+                    else -> {
+                        val c = atual?.copy(nome = n, cor = cor, oculta = oculta)
+                            ?: Cat("u_" + Repo.novoId().take(8), n, cor, oculta = false, propria = true)
+                        Repo.salvarCategoria(c)
+                        onSalva(c)
+                        onFechar()
+                    }
+                }
+            }) { Text("Salvar") }
+        },
+        dismissButton = { TextButton(onClick = onFechar) { Text("Cancelar") } },
+    )
 }
 
 @Composable
