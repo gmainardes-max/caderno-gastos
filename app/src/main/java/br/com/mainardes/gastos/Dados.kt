@@ -23,6 +23,16 @@ data class Lanc(
     val chave: String?,        // evita lançamento duplicado
     val cartao: String?,       // final do cartão
     val chaveLoja: String?,    // usada para aprender a categoria da loja
+    val fixo: Boolean = false, // já faz parte dos gastos fixos do mês
+)
+
+/** Os números do mês, em centavos. */
+data class Plano(
+    val renda: Long = 1_220_000,
+    val fixos: Long = 240_000,
+    val limiteCartao: Long = 800_000,
+    val fechamento: Int = 0,      // dia de fechamento da fatura; 0 = mês corrido
+    val metaInvestir: Long = 0,
 )
 
 data class Cat(val id: String, val nome: String, val cor: Long)
@@ -38,6 +48,7 @@ object Cats {
         Cat("lazer", "Lazer", 0xFF1F9AA6),
         Cat("obra", "Obra e material", 0xFF8B6B4A),
         Cat("outros", "Outros", 0xFF7D8A84),
+        Cat("invest", "Investimento", 0xFF0F5C8C),
         Cat("receita", "Entrada", 0xFF1E7A57),
     )
     val gastos get() = lista.filter { it.id != "receita" }
@@ -45,6 +56,7 @@ object Cats {
 
     /** Palavras que indicam a categoria, procuradas no nome da loja. */
     private val regras: List<Pair<String, List<String>>> = listOf(
+        "invest" to listOf("XP INVEST", "BTG", "RICO INVEST", "CLEAR CORRETORA", "NUINVEST", "TESOURO DIRETO", "CORRETORA", "INVESTIMENTO", "APLICACAO"),
         "trans" to listOf("POSTO", "SHELL", "IPIRANGA", "PETROBRAS", "COMBUST", "UBER", "99 ", "99APP", "ESTACION", "PEDAGIO", "SEM PARAR", "CONECTCAR", "VELOE", "AUTOPECAS", "AUTO PECAS"),
         "merc" to listOf("CONDOR", "MUFFATO", "ANGELONI", "CARREFOUR", "ATACADAO", "ASSAI", "SUPERMERC", "MERCADO", "FESTVAL", "JACOMAR", "HIPER", "BISTEK", "ATACAD", "HORTIFRUTI", "SACOLAO"),
         "alim" to listOf("RESTAUR", "LANCHON", "PADARIA", "PANIFIC", "IFOOD", "CAFE", "PIZZ", "BURGER", "MCDONALD", "MC DONALD", "CHURRASC", "SUSHI", "LANCHES", "DOCERIA", "SORVET", "BAR "),
@@ -75,7 +87,11 @@ object Repo {
     private val _orcamento = MutableStateFlow(0L)
     val orcamento: StateFlow<Long> = _orcamento
 
+    private val _plano = MutableStateFlow(Plano())
+    val plano: StateFlow<Plano> = _plano
+
     private var aprendidas = mutableMapOf<String, String>()
+    private var lojasFixas = mutableSetOf<String>()
     private var ignoradas = mutableSetOf<String>()
 
     @Synchronized
@@ -86,6 +102,15 @@ object Repo {
         _itens.value = carregar()
         _orcamento.value = prefs.getLong("orcamento", 0L)
         ignoradas = (prefs.getStringSet("ignoradas", emptySet()) ?: emptySet()).toMutableSet()
+        lojasFixas = (prefs.getStringSet("lojasFixas", emptySet()) ?: emptySet()).toMutableSet()
+        val p = Plano()
+        _plano.value = Plano(
+            renda = prefs.getLong("renda", p.renda),
+            fixos = prefs.getLong("fixos", p.fixos),
+            limiteCartao = prefs.getLong("limiteCartao", p.limiteCartao),
+            fechamento = prefs.getInt("fechamento", p.fechamento),
+            metaInvestir = prefs.getLong("metaInvestir", p.metaInvestir),
+        )
         aprendidas = try {
             val o = JSONObject(prefs.getString("aprendidas", "{}") ?: "{}")
             o.keys().asSequence().associateWith { o.getString(it) }.toMutableMap()
@@ -94,6 +119,16 @@ object Repo {
     }
 
     fun novoId() = UUID.randomUUID().toString()
+
+    @Synchronized
+    fun ehLojaFixa(chaveLoja: String?) = chaveLoja != null && chaveLoja in lojasFixas
+
+    @Synchronized
+    fun definirPlano(p: Plano) {
+        _plano.value = p
+        prefs.edit().putLong("renda", p.renda).putLong("fixos", p.fixos).putLong("limiteCartao", p.limiteCartao)
+            .putInt("fechamento", p.fechamento).putLong("metaInvestir", p.metaInvestir).apply()
+    }
 
     @Synchronized
     fun sugerirCategoria(chaveLoja: String, lojaMaiuscula: String): String =
@@ -121,9 +156,14 @@ object Repo {
     }
 
     @Synchronized
-    fun atualizar(l: Lanc, aprender: Boolean) {
+    fun atualizar(l: Lanc, aprender: Boolean, aprenderFixo: Boolean = false) {
         var lista = _itens.value.map { if (it.id == l.id) l else it }
         val loja = l.chaveLoja
+        if (aprenderFixo && loja != null) {
+            if (l.fixo) lojasFixas.add(loja) else lojasFixas.remove(loja)
+            prefs.edit().putStringSet("lojasFixas", HashSet(lojasFixas)).apply()
+            lista = lista.map { if (it.chaveLoja == loja && it.tipo == Tipo.GASTO) it.copy(fixo = l.fixo) else it }
+        }
         if (aprender && loja != null && l.tipo == Tipo.GASTO) {
             aprendidas[loja] = l.cat
             prefs.edit().putString("aprendidas", JSONObject(aprendidas as Map<*, *>).toString()).apply()
@@ -171,6 +211,7 @@ object Repo {
         l.chave?.let { put("chave", it) }
         l.cartao?.let { put("cartao", it) }
         l.chaveLoja?.let { put("loja", it) }
+        if (l.fixo) put("fixo", true)
     }
 
     private fun deJson(o: JSONObject) = Lanc(
@@ -184,5 +225,6 @@ object Repo {
         chave = o.optString("chave").ifEmpty { null },
         cartao = o.optString("cartao").ifEmpty { null },
         chaveLoja = o.optString("loja").ifEmpty { null },
+        fixo = o.optBoolean("fixo", false),
     )
 }

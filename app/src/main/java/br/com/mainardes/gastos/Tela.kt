@@ -43,6 +43,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
@@ -133,19 +134,19 @@ fun TelaPrincipal(
     onExportar: (YearMonth) -> Unit,
 ) {
     val itens by Repo.itens.collectAsState()
-    val orcamento by Repo.orcamento.collectAsState()
+    val plano by Repo.plano.collectAsState()
     var mes by remember { mutableStateOf(YearMonth.now()) }
     var filtro by remember { mutableStateOf<String?>(null) }
     var editando by remember { mutableStateOf<Lanc?>(null) }
     var novo by remember { mutableStateOf(false) }
-    var editarOrcamento by remember { mutableStateOf(false) }
+    var editarNumeros by remember { mutableStateOf(false) }
     val leitura = remember(retomadas) { leituraAtiva() }
     val sms = remember(retomadas) { smsPermitido() }
 
     val doMes = remember(itens, mes) { itens.filter { YearMonth.from(dataDe(it.quando)) == mes } }
-    val gastos = doMes.filter { it.tipo == Tipo.GASTO }
+    val m = remember(itens, mes, plano, retomadas) { Calculo.calcular(itens, mes, plano) }
+    val gastos = doMes.filter { it.tipo == Tipo.GASTO && !it.fixo && it.cat != "invest" }
     val totalGastos = gastos.sumOf { it.valor }
-    val totalEntradas = doMes.filter { it.tipo == Tipo.ENTRADA }.sumOf { it.valor }
     val lista = doMes.filter { filtro == null || it.cat == filtro }.sortedByDescending { it.quando }
     val porDia = lista.groupBy { dataDe(it.quando).toLocalDate() }
     val cs = MaterialTheme.colorScheme
@@ -171,10 +172,9 @@ fun TelaPrincipal(
                     proximo = { mes = mes.plusMonths(1); filtro = null })
             }
             if (!leitura || !sms) item { Configuracao(leitura, sms, onAtivarLeitura, onImportarSms) }
-            item {
-                Resumo(totalGastos, totalEntradas, orcamento, gastos.size,
-                    gastos.maxOfOrNull { it.valor } ?: 0L) { editarOrcamento = true }
-            }
+            item { PlanoDoMes(m) { editarNumeros = true } }
+            if (m.ehMesAtual && m.cartaoLimite > 0) item { LimiteCartao(m, plano.fechamento) }
+            if (m.diasPassados > 0) item { Ritmo(m, gastos.maxOfOrNull { it.valor } ?: 0L) }
             if (gastos.isNotEmpty()) item {
                 Categorias(gastos, totalGastos, filtro) { filtro = if (filtro == it) null else it }
             }
@@ -198,8 +198,8 @@ fun TelaPrincipal(
     if (novo || editando != null) {
         Editor(editando, mes) { novo = false; editando = null }
     }
-    if (editarOrcamento) {
-        DialogoOrcamento(orcamento) { editarOrcamento = false }
+    if (editarNumeros) {
+        DialogoNumeros(plano) { editarNumeros = false }
     }
 }
 
@@ -274,37 +274,127 @@ private fun Passo(n: Int, titulo: String, texto: String, feito: Boolean, botao: 
 }
 
 @Composable
-private fun Resumo(gastos: Long, entradas: Long, orcamento: Long, qtd: Int, maior: Long, onOrcamento: () -> Unit) {
+private fun PlanoDoMes(m: Metricas, onAjustar: () -> Unit) {
     val cs = MaterialTheme.colorScheme
+    val corFixos = Color(0xFF7D8A84)
+    val corVar = Color(0xFFD9822B)
+    val corInv = Color(0xFF0F5C8C)
     Painel {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("GASTO NO MÊS", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, letterSpacing = 1.sp)
-            Text(reais(gastos), style = TextStyle(fontSize = 34.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"))
-            if (orcamento > 0) {
-                val p = gastos.toFloat() / orcamento
-                Barra(p, when { p > 1f -> cs.error; p > .85f -> Ambar; else -> cs.primary }, 10)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val resto = orcamento - gastos
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("SOBRA PARA INVESTIR", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,
+                    letterSpacing = 1.sp, modifier = Modifier.weight(1f))
+                TextButton(onClick = onAjustar) { Text("Meus números") }
+            }
+            Text(
+                reais(m.paraInvestir),
+                style = TextStyle(fontSize = 34.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
+                color = if (m.paraInvestir < 0) cs.error else cs.onSurface,
+            )
+            // Barra empilhada: para onde vai a renda
+            if (m.renda > 0) {
+                val total = m.renda.toFloat()
+                val f = (m.fixos / total).coerceIn(0f, 1f)
+                val v = (m.variaveis / total).coerceIn(0f, 1f - f)
+                val i = (m.investido / total).coerceIn(0f, 1f - f - v)
+                Row(Modifier.fillMaxWidth().height(14.dp).clip(RoundedCornerShape(7.dp)).background(cs.surfaceVariant)) {
+                    if (f > 0f) Box(Modifier.weight(f).fillMaxHeight().background(corFixos))
+                    if (v > 0f) Box(Modifier.weight(v).fillMaxHeight().background(corVar))
+                    if (i > 0f) Box(Modifier.weight(i).fillMaxHeight().background(corInv))
+                    val resto = 1f - f - v - i
+                    if (resto > 0f) Box(Modifier.weight(resto).fillMaxHeight().background(cs.primary.copy(alpha = .35f)))
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                LinhaPlano(null, "Renda", reais0(m.renda))
+                LinhaPlano(corFixos, "Gastos fixos", "− " + reais0(m.fixos))
+                LinhaPlano(corVar, "Gastos variáveis", "− " + reais0(m.variaveis))
+                if (m.investido > 0) LinhaPlano(corInv, "Já investido", reais0(m.investido))
+            }
+            if (m.ehMesAtual && m.diasPassados > 0) {
+                val txt = "No ritmo atual, sobram ${reais0(m.paraInvestirProjetado)} no fim do mês (${m.taxaProjetada}% da renda)."
+                Text(txt, style = MaterialTheme.typography.bodyMedium,
+                    color = if (m.paraInvestirProjetado < 0) cs.error else cs.onSurfaceVariant)
+            }
+            if (m.meta > 0 && m.porDiaParaMeta != null) {
+                val ok = m.porDiaParaMeta >= 0
+                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                    .background(if (ok) cs.primaryContainer else cs.error.copy(alpha = .12f)).padding(10.dp)) {
                     Text(
-                        if (resto >= 0) "Restam ${reais0(resto)} de ${reais0(orcamento)}"
-                        else "Passou ${reais0(-resto)} do orçamento de ${reais0(orcamento)}",
-                        color = if (resto >= 0) cs.onSurfaceVariant else cs.error,
-                        style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
+                        if (ok) "Meta de investir ${reais0(m.meta)}: dá para gastar até ${reais0(m.porDiaParaMeta)} por dia até o fim do mês."
+                        else "Meta de investir ${reais0(m.meta)}: os gastos variáveis já passaram o que a meta permite.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (ok) cs.onPrimaryContainer else cs.error,
                     )
-                    TextButton(onClick = onOrcamento) { Text("Alterar") }
-                }
-            } else {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Sem orçamento para o mês", color = cs.onSurfaceVariant, modifier = Modifier.weight(1f))
-                    TextButton(onClick = onOrcamento) { Text("Definir orçamento") }
                 }
             }
-            Row(Modifier.fillMaxWidth()) {
-                Numero("Entradas", if (entradas > 0) reais0(entradas) else "—", Modifier.weight(1f))
-                Numero("Saldo", reais0(entradas - gastos), Modifier.weight(1f),
-                    cor = if (entradas - gastos < 0 && entradas > 0) cs.error else null)
-                Numero("Maior gasto", if (qtd > 0) reais0(maior) else "—", Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun LinhaPlano(cor: Color?, rotulo: String, valor: String) {
+    val cs = MaterialTheme.colorScheme
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (cor != null) Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(cor))
+        else Spacer(Modifier.size(10.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(rotulo, color = cs.onSurfaceVariant, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Text(valor, style = TextStyle(fontSize = 14.sp, fontFeatureSettings = "tnum"))
+    }
+}
+
+@Composable
+private fun LimiteCartao(m: Metricas, fechamento: Int) {
+    val cs = MaterialTheme.colorScheme
+    val p = m.cartaoUsado.toFloat() / m.cartaoLimite
+    val cor = when { p >= .9f -> cs.error; p >= .7f -> Ambar; else -> cs.primary }
+    val disponivel = m.cartaoLimite - m.cartaoUsado
+    Painel {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Limite do cartão", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("${(p * 100).toInt()}%", color = cor, fontWeight = FontWeight.Bold,
+                    style = TextStyle(fontFeatureSettings = "tnum"))
             }
+            Barra(p, cor, 10)
+            Row {
+                Text("Usado ${reais0(m.cartaoUsado)} de ${reais0(m.cartaoLimite)}", color = cs.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                Text(
+                    if (disponivel >= 0) "Livre ${reais0(disponivel)}" else "Passou ${reais0(-disponivel)}",
+                    color = if (disponivel >= 0) cs.onSurface else cs.error,
+                    style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"),
+                )
+            }
+            Text(
+                (if (fechamento in 1..28) "Compras desde ${m.cartaoDesde.format(DateTimeFormatter.ofPattern("dd/MM"))}, quando a fatura virou. "
+                 else "Compras deste mês. Informe o dia de fechamento em Meus números para seguir a fatura. ") +
+                    "Parcelas de meses anteriores não aparecem nos SMS.",
+                style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun Ritmo(m: Metricas, maior: Long) {
+    val cs = MaterialTheme.colorScheme
+    val dif = if (m.mesPassadoMesmoDia > 0) ((m.variaveis - m.mesPassadoMesmoDia) * 100 / m.mesPassadoMesmoDia).toInt() else null
+    Painel {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp)) {
+            Numero("Média por dia", reais0(m.mediaDia), Modifier.weight(1f))
+            Numero(
+                "vs. mês passado",
+                when {
+                    dif == null -> "—"
+                    dif > 0 -> "+$dif%"
+                    else -> "$dif%"
+                },
+                Modifier.weight(1f),
+                cor = when { dif == null -> null; dif > 10 -> cs.error; dif < 0 -> cs.primary; else -> null },
+            )
+            Numero("Maior gasto", if (maior > 0) reais0(maior) else "—", Modifier.weight(1f))
         }
     }
 }
@@ -328,7 +418,7 @@ private fun Categorias(gastos: List<Lanc>, total: Long, filtro: String?, onToque
     Painel {
         Column(Modifier.padding(horizontal = 8.dp, vertical = 10.dp)) {
             Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-                Text("Por categoria", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("Gastos variáveis", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 Text(if (filtro != null) "Toque de novo para ver tudo" else "Toque para filtrar",
                     style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
             }
@@ -394,6 +484,7 @@ private fun Linha(l: Lanc, onClick: () -> Unit) {
     val hora = dataDe(l.quando).toLocalTime()
     val detalhe = listOfNotNull(
         c.nome,
+        if (l.fixo) "fixo" else null,
         l.cartao?.let { "cartão $it" },
         if (l.origem == "manual") null else "%02d:%02d".format(hora.hour, hora.minute),
     ).joinToString(" · ")
@@ -431,6 +522,7 @@ private fun Editor(orig: Lanc?, mes: YearMonth, onFechar: () -> Unit) {
     var desc by remember { mutableStateOf(orig?.desc ?: "") }
     var tipo by remember { mutableStateOf(orig?.tipo ?: Tipo.GASTO) }
     var cat by remember { mutableStateOf(orig?.cat ?: "alim") }
+    var fixo by remember { mutableStateOf(orig?.fixo ?: false) }
     var data by remember { mutableStateOf(dataDe(inicio).format(fmtData)) }
     var erro by remember { mutableStateOf("") }
     var confirmar by remember { mutableStateOf(false) }
@@ -449,6 +541,16 @@ private fun Editor(orig: Lanc?, mes: YearMonth, onFechar: () -> Unit) {
                 FilterChip(selected = tipo == Tipo.ENTRADA,
                     onClick = { tipo = Tipo.ENTRADA; cat = "receita" },
                     label = { Text("Entrada") })
+            }
+            if (tipo == Tipo.GASTO) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Gasto fixo", fontWeight = FontWeight.Medium)
+                        Text("Já está dentro dos seus gastos fixos do mês, não conta como variável.",
+                            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                    }
+                    Switch(checked = fixo, onCheckedChange = { fixo = it })
+                }
             }
             OutlinedTextField(valor, { valor = it }, label = { Text("Valor (R$)") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -470,7 +572,7 @@ private fun Editor(orig: Lanc?, mes: YearMonth, onFechar: () -> Unit) {
                     }
                 }
                 if (orig?.chaveLoja != null && orig.tipo == Tipo.GASTO) {
-                    Text("Se trocar a categoria, as próximas compras em ${orig.desc} vão para a mesma categoria.",
+                    Text("O que você mudar aqui (categoria ou fixo) vale também para as próximas compras em ${orig.desc}.",
                         style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                 }
             }
@@ -500,13 +602,15 @@ private fun Editor(orig: Lanc?, mes: YearMonth, onFechar: () -> Unit) {
                                     .atZone(zona).toInstant().toEpochMilli()
                                 val catFinal = if (tipo == Tipo.ENTRADA) "receita" else cat
                                 val descFinal = desc.trim().ifEmpty { if (tipo == Tipo.ENTRADA) "Entrada" else Cats.get(catFinal).nome }
+                                val fixoFinal = tipo == Tipo.GASTO && fixo
                                 if (orig == null) {
                                     Repo.adicionar(Lanc(Repo.novoId(), tipo, v, quando, descFinal, catFinal,
-                                        "manual", null, null, null))
+                                        "manual", null, null, null, fixoFinal))
                                 } else {
                                     Repo.atualizar(
-                                        orig.copy(tipo = tipo, valor = v, quando = quando, desc = descFinal, cat = catFinal),
+                                        orig.copy(tipo = tipo, valor = v, quando = quando, desc = descFinal, cat = catFinal, fixo = fixoFinal),
                                         aprender = orig.cat != catFinal,
+                                        aprenderFixo = orig.fixo != fixoFinal,
                                     )
                                 }
                                 onFechar()
@@ -520,18 +624,52 @@ private fun Editor(orig: Lanc?, mes: YearMonth, onFechar: () -> Unit) {
 }
 
 @Composable
-private fun DialogoOrcamento(atual: Long, onFechar: () -> Unit) {
-    var texto by remember { mutableStateOf(if (atual > 0) brl.format(atual / 100.0) else "") }
+private fun DialogoNumeros(atual: Plano, onFechar: () -> Unit) {
+    fun fmt(c: Long) = if (c > 0) brl.format(c / 100.0) else ""
+    var renda by remember { mutableStateOf(fmt(atual.renda)) }
+    var fixos by remember { mutableStateOf(fmt(atual.fixos)) }
+    var limite by remember { mutableStateOf(fmt(atual.limiteCartao)) }
+    var fechamento by remember { mutableStateOf(if (atual.fechamento > 0) atual.fechamento.toString() else "") }
+    var meta by remember { mutableStateOf(fmt(atual.metaInvestir)) }
+    var erro by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onFechar,
-        title = { Text("Orçamento do mês") },
+        title = { Text("Meus números") },
         text = {
-            OutlinedTextField(texto, { texto = it }, label = { Text("Valor (R$)") }, singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Campo("Renda por mês (R$)", renda) { renda = it }
+                Campo("Gastos fixos por mês (R$)", fixos) { fixos = it }
+                Campo("Meta para investir por mês (R$, opcional)", meta) { meta = it }
+                Campo("Limite do cartão (R$)", limite) { limite = it }
+                Campo("Dia de fechamento da fatura (opcional)", fechamento, KeyboardType.Number) { fechamento = it }
+                if (erro.isNotEmpty()) Text(erro, color = MaterialTheme.colorScheme.error)
+            }
         },
         confirmButton = {
-            TextButton(onClick = { Repo.definirOrcamento(lerValor(texto)?.coerceAtLeast(0) ?: 0); onFechar() }) { Text("Salvar") }
+            TextButton(onClick = {
+                val dia = fechamento.trim().toIntOrNull() ?: 0
+                if (fechamento.isNotBlank() && dia !in 1..28) {
+                    erro = "O dia de fechamento precisa ser de 1 a 28."
+                } else {
+                    Repo.definirPlano(
+                        Plano(
+                            renda = lerValor(renda) ?: 0,
+                            fixos = lerValor(fixos) ?: 0,
+                            limiteCartao = lerValor(limite) ?: 0,
+                            fechamento = dia,
+                            metaInvestir = lerValor(meta) ?: 0,
+                        )
+                    )
+                    onFechar()
+                }
+            }) { Text("Salvar") }
         },
         dismissButton = { TextButton(onClick = onFechar) { Text("Cancelar") } },
     )
+}
+
+@Composable
+private fun Campo(rotulo: String, valor: String, teclado: KeyboardType = KeyboardType.Decimal, onMuda: (String) -> Unit) {
+    OutlinedTextField(valor, onMuda, label = { Text(rotulo) }, singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = teclado), modifier = Modifier.fillMaxWidth())
 }

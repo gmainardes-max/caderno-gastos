@@ -85,6 +85,7 @@ object Leitor {
                 chave = "C|$cartao|%04d%02d%02d%02d%02d|$valor".format(aaaa, mm, dd, hh, mi),
                 cartao = cartao,
                 chaveLoja = ck,
+                fixo = Repo.ehLojaFixa(ck),
             )
         }.toList()
 
@@ -114,6 +115,7 @@ object Leitor {
             desc = desc, cat = cat, origem = "notificacao",
             chave = "P|${tipo.name}|$valor|${nome ?: ""}|${postado / 120_000}",
             cartao = null, chaveLoja = ck,
+            fixo = tipo == Tipo.GASTO && Repo.ehLojaFixa(ck),
         )
     }
 
