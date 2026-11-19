@@ -59,7 +59,8 @@ object ImportadorPdf {
         if (r.tipo == "desconhecido") return "Não reconheci esse PDF. Por enquanto o app lê a fatura do Bradesco Cartões e o extrato da conta Bradesco."
         if (r.itens.isEmpty()) return "Não encontrei lançamentos nesse PDF."
 
-        val novos = r.itens.map { if (r.tipo == "fatura") daFatura(it) else doExtrato(it) }
+        val ehFatura = r.tipo == "fatura" || r.tipo == "fatura_aberta"
+        val novos = r.itens.map { if (ehFatura) daFatura(it) else doExtrato(it) }
         val (adicionados, jaTinha) = adicionarSemDuplicar(novos)
         // Aprende o dia de fechamento da fatura, se ainda não foi informado.
         r.fechamento?.let { f ->
@@ -70,7 +71,11 @@ object ImportadorPdf {
         val gastos = r.itens.filter { !it.entrada }.sumOf { it.valor }
         val entradas = r.itens.filter { it.entrada }.sumOf { it.valor }
         return buildString {
-            if (r.tipo == "fatura") {
+            if (r.tipo == "fatura_aberta") {
+                append("Fatura em aberto")
+                r.referencia?.let { append(" (até ${it.format(fmt)})") }
+                append(": ${r.itens.size} lançamentos, ${reais(gastos - entradas)}.\n\n")
+            } else if (r.tipo == "fatura") {
                 append("Fatura")
                 r.vencimento?.let { append(" com vencimento em ${it.format(fmt)}") }
                 append(": ${r.itens.size} lançamentos, total de ${reais(gastos - entradas)}.\n\n")
@@ -86,7 +91,8 @@ object ImportadorPdf {
             val ign = mutableListOf<String>()
             if (r.pagamentosIgnorados > 0) ign += "${r.pagamentosIgnorados} pagamento(s) de fatura"
             if (r.transferenciasProprias > 0) ign += "${r.transferenciasProprias} transferência(s) entre suas contas"
-            if (r.outrosIgnorados > 0) ign += "${r.outrosIgnorados} saque(s) do cartão e rendimentos"
+            if (r.outrosIgnorados > 0) ign += if (ehFatura) "${r.outrosIgnorados} Pix/saque no cartão (o gasto aparece no extrato da conta)"
+                                               else "${r.outrosIgnorados} saque(s) do cartão e rendimentos"
             if (r.estornos > 0) ign += "${r.estornos} estorno(s) descontado(s) da compra original"
             if (ign.isNotEmpty()) append("\n\nNão contei como gasto: ${ign.joinToString(", ")}.")
         }
@@ -174,10 +180,19 @@ object ImportadorPdf {
             .filter { it.origem == "sms" || it.origem == "notificacao" }
             .forEach { capturados.merge(base(it), 1) { a, b -> a + b } }
 
+        // Parcelas: a mesma parcela aparece na fatura aberta e depois na fechada (com datas diferentes).
+        val parc = Regex("""\((\d+)/(\d+)\)$""")
+        fun chaveParcela(l: Lanc): String? = parc.find(l.desc)?.let { "${l.cartao}|${l.valor}|${it.value}" }
+        val parcelasJa = Repo.itens.value.mapNotNull { chaveParcela(it) }.toMutableSet()
+
         val ordem = HashMap<String, Int>()
         var jaTinha = 0
         val aceitar = mutableListOf<Lanc>()
         for (l in novos) {
+            val kp = chaveParcela(l)
+            if (kp != null) {
+                if (!parcelasJa.add(kp)) { jaTinha++; continue }
+            }
             val b = base(l)
             val n = ordem.merge(b, 1) { x, y -> x + y } ?: 1
             val chave = "I|${l.origem}|$b|$n"

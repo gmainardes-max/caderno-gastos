@@ -63,7 +63,7 @@ public final class LeitorPdf {
     public static final class Resultado {
         public String tipo = "desconhecido";   // "fatura", "extrato", "desconhecido"
         public final List<Item> itens = new ArrayList<>();
-        public LocalDate vencimento, fechamento;
+        public LocalDate vencimento, fechamento, referencia;
         public String titular;
         public int pagamentosIgnorados, transferenciasProprias, outrosIgnorados, estornos;
         public boolean semTexto;
@@ -166,7 +166,10 @@ public final class LeitorPdf {
         Resultado r = new Resultado();
         if (total < 20) { r.semTexto = true; return r; }
         String t = norm(tudo.toString()).replaceAll("\\s+", " ");
-        if (t.contains("FATURA MENSAL") && t.contains("HISTORICO DE LANCAMENTOS")) {
+        if (t.contains("SITUACAO DO EXTRATO") && t.contains("MOEDA DE")) {
+            r.tipo = "fatura_aberta";
+            lerFaturaAberta(pags, t, r);
+        } else if (t.contains("FATURA MENSAL") && t.contains("HISTORICO DE LANCAMENTOS")) {
             r.tipo = "fatura";
             lerFatura(pags, tudo.toString(), r);
         } else if (t.contains("EXTRATO DE:") && t.contains("HISTORICO") && t.contains("SALDO")) {
@@ -271,6 +274,7 @@ public final class LeitorPdf {
                     else if (cidade.length() == 0 && !encargo) cidade.append(p.texto());
                 }
 
+                if (norm(desc.toString()).startsWith("PIX CARTAO") || norm(desc.toString()).startsWith("SAQUE")) { r.outrosIgnorados++; continue; }
                 if (credito) {
                     String nd = norm(desc.toString());
                     if (nd.contains("PAG ") || nd.startsWith("PAGTO") || nd.contains("PAGAMENTO")) { r.pagamentosIgnorados++; continue; }
@@ -315,6 +319,117 @@ public final class LeitorPdf {
                 r.itens.add(it);
             }
         }
+    }
+
+    // ---------------------------------------------------------------- fatura em aberto (app Bradesco Cartões)
+
+    private static final Pattern CARTAO_ABERTA = Pattern.compile("X{4}\\.X{4}\\.X{4}\\.(\\d{4})");
+    private static final Pattern DIA_MES = Pattern.compile("^(\\d{2})/(\\d{2})$");
+    private static final Pattern PARCELA_TXT = Pattern.compile("^(.*?)\\s*(\\d{1,2})/(\\d{1,2})$");
+
+    private static void lerFaturaAberta(List<List<Linha>> pags, String textoNorm, Resultado r) {
+        Matcher md = Pattern.compile("DATA:\\s*(\\d{2})/(\\d{2})/(\\d{4})").matcher(textoNorm);
+        LocalDate ref = md.find() ? dataValida(md.group(3), md.group(2), md.group(1)) : null;
+        if (ref == null) ref = LocalDate.now();
+        r.fechamento = null;
+        r.vencimento = null;
+        r.referencia = ref;
+
+        float histX = 108, moedaX = 290, rX1 = 549, dataX1 = 100;
+        String cartao = null;
+
+        for (List<Linha> ls : pags) {
+            Pedaco h = acha(ls, "HISTORICO"), mo = acha(ls, "MOEDA DE");
+            if (h != null) { histX = h.x0 - 3; dataX1 = h.x0 - 5; }
+            if (mo != null) moedaX = mo.x0 - 3;
+            // cabeçalho "R$" da última coluna
+            for (Linha l : ls) for (Pedaco p : l.pedacos) if (p.texto().equals("R$") && p.x0 > moedaX + 100) rX1 = p.x1;
+
+            // Todos os pedaços da página com a altura da linha, e as linhas com data.
+            List<float[]> datasY = new ArrayList<>();
+            List<Pedaco> datas = new ArrayList<>();
+            List<Float> cartoesY = new ArrayList<>();
+            List<String> cartoes = new ArrayList<>();
+            for (Linha l : ls) for (Pedaco p : l.pedacos) {
+                Matcher mc = CARTAO_ABERTA.matcher(p.texto());
+                if (mc.find()) { cartoesY.add(l.y); cartoes.add(mc.group(1)); }
+                if (p.x1 <= dataX1 + 2 && DIA_MES.matcher(p.texto()).matches()) { datasY.add(new float[]{l.y}); datas.add(p); }
+            }
+            float totalY = Float.MAX_VALUE;
+            for (Linha l : ls) for (Pedaco p : l.pedacos) if (norm(p.texto()).startsWith("TOTAL ") && l.y < totalY && p.x0 >= histX - 2 && p.x0 < moedaX) totalY = l.y;
+
+            for (int i = 0; i < datas.size(); i++) {
+                float y = datasY.get(i)[0];
+                float de = i > 0 ? (datasY.get(i - 1)[0] + y) / 2 : y - 16;
+                float ate = i + 1 < datas.size() ? (datasY.get(i + 1)[0] + y) / 2 : y + 16;
+                de = Math.max(de, y - 16); ate = Math.min(Math.min(ate, y + 16), totalY - 1);
+                // Cartão vigente: o último cabeçalho de cartão acima desta linha.
+                for (int k = 0; k < cartoesY.size(); k++) if (cartoesY.get(k) < y) cartao = cartoes.get(k);
+
+                StringBuilder desc = new StringBuilder();
+                Pedaco val = null; float valDist = Float.MAX_VALUE;
+                for (Linha l : ls) {
+                    if (l.y < de || l.y > ate) continue;
+                    for (Pedaco p : l.pedacos) {
+                        String tx = p.texto();
+                        if (p.x0 >= histX - 2 && p.x1 <= moedaX + 2 && !ehDinheiro(tx)) {
+                            if (desc.length() > 0) desc.append(' ');
+                            desc.append(tx);
+                        } else if (ehDinheiro(tx) && Math.abs(p.x1 - rX1) < 20) {
+                            float dd = Math.abs(l.y - y);
+                            if (dd < valDist) { val = p; valDist = dd; }
+                        }
+                    }
+                }
+                if (val == null) continue;
+                String d = desc.toString().trim().replaceAll("\\s{2,}", " ");
+                String nd = norm(d);
+                Matcher mdm = DIA_MES.matcher(datas.get(i).texto());
+                if (!mdm.matches()) continue;
+                LocalDate data = dataNaFatura(Integer.parseInt(mdm.group(1)), Integer.parseInt(mdm.group(2)), ref);
+                if (data == null || d.isEmpty()) continue;
+                String vt = val.texto();
+                long v = centavos(vt);
+                if (v <= 0 || nd.startsWith("SALDO ANTERIOR")) continue;
+
+                if (vt.trim().startsWith("-") || vt.trim().endsWith("-")) {
+                    if (nd.contains("PAG ") || nd.startsWith("PAGTO") || nd.contains("PAGAMENTO")) { r.pagamentosIgnorados++; continue; }
+                    estornar(r, cartao, v, data, d);
+                    continue;
+                }
+                if (nd.startsWith("PIX CARTAO") || nd.startsWith("SAQUE")) { r.outrosIgnorados++; continue; }
+
+                Item it = new Item();
+                Matcher mp = PARCELA_TXT.matcher(d);
+                if (mp.matches()) {
+                    int n = Integer.parseInt(mp.group(2)), tot = Integer.parseInt(mp.group(3));
+                    if (tot >= n && n >= 1 && tot > 1) { it.parcela = n; it.parcelas = tot; d = mp.group(1).trim(); }
+                }
+                boolean encargo = ENCARGO.matcher(nd).find();
+                it.desc = d;
+                it.valor = v;
+                it.cartao = cartao;
+                it.historico = encargo ? "ENCARGO" : null;
+                // Parcela 2 em diante é cobrança deste ciclo: entra no mês da fatura.
+                it.data = (it.parcelas > 0 && it.parcela > 1) || (encargo && data.isBefore(ref.minusDays(40))) ? ref : data;
+                r.itens.add(it);
+            }
+        }
+    }
+
+    private static void estornar(Resultado r, String cartao, long v, LocalDate data, String desc) {
+        Item alvo = null;
+        for (int k = r.itens.size() - 1; k >= 0; k--) {
+            Item x = r.itens.get(k);
+            if (!x.entrada && x.valor == v && java.util.Objects.equals(x.cartao, cartao)) { alvo = x; break; }
+        }
+        r.estornos++;
+        if (alvo != null) { r.itens.remove(alvo); return; }
+        Item e = new Item();
+        e.data = data; e.valor = v; e.entrada = true; e.cartao = cartao;
+        e.desc = "Estorno " + desc;
+        e.historico = "ESTORNO";
+        r.itens.add(e);
     }
 
     /** Ano da compra a partir do fechamento: compras são sempre antes do fechamento. */
