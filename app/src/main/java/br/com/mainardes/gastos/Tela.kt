@@ -143,7 +143,7 @@ fun TelaPrincipal(
 ) {
     val itens by Repo.itens.collectAsState()
     val plano by Repo.plano.collectAsState()
-    var mes by remember { mutableStateOf(YearMonth.now()) }
+    var mes by remember { mutableStateOf(Ciclo.mesDe(LocalDate.now(), Repo.plano.value.fechamento)) }
     var filtro by remember { mutableStateOf<String?>(null) }
     var editando by remember { mutableStateOf<Lanc?>(null) }
     var novo by remember { mutableStateOf(false) }
@@ -153,7 +153,7 @@ fun TelaPrincipal(
     val leitura = remember(retomadas) { leituraAtiva() }
     val sms = remember(retomadas) { smsPermitido() }
 
-    val doMes = remember(itens, mes) { itens.filter { YearMonth.from(dataDe(it.quando)) == mes } }
+    val doMes = remember(itens, mes, plano) { itens.filter { Ciclo.mesDe(it.quando, plano.fechamento) == mes } }
     val m = remember(itens, mes, plano, retomadas) { Calculo.calcular(itens, mes, plano) }
     val gastos = doMes.filter { it.tipo == Tipo.GASTO && !it.fixo && it.cat != "invest" }
     val totalGastos = gastos.sumOf { it.valor }
@@ -164,7 +164,7 @@ fun TelaPrincipal(
     LaunchedEffect(abrirId, itens) {
         if (abrirId != null) {
             itens.firstOrNull { it.id == abrirId }?.let {
-                mes = YearMonth.from(dataDe(it.quando))
+                mes = Ciclo.mesDe(it.quando, plano.fechamento)
                 editando = it
             }
             onAberto()
@@ -187,7 +187,7 @@ fun TelaPrincipal(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                Cabecalho(mes,
+                Cabecalho(mes, plano.fechamento,
                     anterior = { mes = mes.minusMonths(1); filtro = null },
                     proximo = { mes = mes.plusMonths(1); filtro = null })
             }
@@ -244,15 +244,23 @@ fun TelaPrincipal(
 }
 
 @Composable
-private fun Cabecalho(mes: YearMonth, anterior: () -> Unit, proximo: () -> Unit) {
+private fun Cabecalho(mes: YearMonth, fechamento: Int, anterior: () -> Unit, proximo: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val dm = DateTimeFormatter.ofPattern("dd/MM")
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("Controle Financeiro", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
             modifier = Modifier.weight(1f))
         TextButton(onClick = anterior) { Text("‹", fontSize = 22.sp) }
-        Text(
-            mes.month.getDisplayName(EstiloData.SHORT, ptBR).replace(".", "").replaceFirstChar { it.uppercase() } + " ${mes.year}",
-            fontWeight = FontWeight.SemiBold,
-        )
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                mes.month.getDisplayName(EstiloData.SHORT, ptBR).replace(".", "").replaceFirstChar { it.uppercase() } + " ${mes.year}",
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                "${Ciclo.inicio(mes, fechamento).format(dm)} a ${Ciclo.fim(mes, fechamento).format(dm)}",
+                style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,
+            )
+        }
         TextButton(onClick = proximo) { Text("›", fontSize = 22.sp) }
     }
 }
@@ -633,7 +641,8 @@ private fun Editor(orig: Lanc?, mes: YearMonth, onFechar: () -> Unit) {
     val estado = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val inicio = orig?.quando ?: run {
         val hoje = LocalDate.now()
-        val d = if (YearMonth.from(hoje) == mes) LocalDateTime.now() else mes.atDay(1).atTime(12, 0)
+        val f = Repo.plano.value.fechamento
+        val d = if (Ciclo.mesDe(hoje, f) == mes) LocalDateTime.now() else Ciclo.inicio(mes, f).atTime(12, 0)
         d.atZone(zona).toInstant().toEpochMilli()
     }
     var valor by remember { mutableStateOf(orig?.let { brl.format(it.valor / 100.0) } ?: "") }
@@ -876,7 +885,7 @@ private fun DialogoNumeros(atual: Plano, onFechar: () -> Unit) {
                 Campo("Total já investido hoje (R$)", investido) { investido = it }
                 Campo("Meta para investir por mês (R$, opcional)", meta) { meta = it }
                 Campo("Seu teto de gastos no cartão (R$)", limite) { limite = it }
-                Campo("Dia de fechamento da fatura (opcional)", fechamento, KeyboardType.Number) { fechamento = it }
+                Campo("Dia em que a fatura vira (começa o novo mês)", fechamento, KeyboardType.Number) { fechamento = it }
                 if (erro.isNotEmpty()) Text(erro, color = MaterialTheme.colorScheme.error)
             }
         },

@@ -31,7 +31,7 @@ data class Plano(
     val renda: Long = 1_220_000,
     val fixos: Long = 240_000,
     val limiteCartao: Long = 800_000,
-    val fechamento: Int = 0,      // dia de fechamento da fatura; 0 = mês corrido
+    val fechamento: Int = 27,     // dia em que começa o novo ciclo da fatura; 0 = mês do calendário
     val metaInvestir: Long = 0,
     val investido: Long = 810_588,              // total já investido (informado por você)
     val investidoDesde: Long = 1_794_970_800_000, // a partir de quando somar os novos investimentos
@@ -160,12 +160,13 @@ object Repo {
             renda = prefs.getLong("renda", p.renda),
             fixos = prefs.getLong("fixos", p.fixos),
             limiteCartao = prefs.getLong("limiteCartao", p.limiteCartao),
-            fechamento = prefs.getInt("fechamento", p.fechamento),
+            fechamento = prefs.getInt("fechamento", p.fechamento).let { if (it == 0 && !prefs.getBoolean("cicloMigrado", false)) 27 else it },
             metaInvestir = prefs.getLong("metaInvestir", p.metaInvestir),
             investido = prefs.getLong("investido", p.investido),
             investidoDesde = prefs.getLong("investidoDesde", p.investidoDesde),
         )
         Cats.aplicar(prefs.getString("categorias", null))
+        if (!prefs.getBoolean("cicloMigrado", false)) prefs.edit().putBoolean("cicloMigrado", true).putInt("fechamento", _plano.value.fechamento).apply()
         aprendidas = try {
             val o = JSONObject(prefs.getString("aprendidas", "{}") ?: "{}")
             o.keys().asSequence().associateWith { o.getString(it) }.toMutableMap()

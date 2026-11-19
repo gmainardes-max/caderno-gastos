@@ -161,7 +161,7 @@ class MainActivity : ComponentActivity() {
         val zona = ZoneId.systemDefault()
         val fmt = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")
         val linhas = Repo.itens.value
-            .filter { YearMonth.from(Instant.ofEpochMilli(it.quando).atZone(zona)) == mesParaExportar }
+            .filter { Ciclo.mesDe(it.quando, Repo.plano.value.fechamento) == mesParaExportar }
             .sortedBy { it.quando }
             .map { l ->
                 listOf(

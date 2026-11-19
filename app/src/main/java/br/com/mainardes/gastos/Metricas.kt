@@ -31,6 +31,24 @@ data class Metricas(
     val mesesDeReserva: Double?,    // quantos meses do seu custo de vida o investido cobre
 )
 
+/**
+ * Mês do app = ciclo da fatura. Com fechamento no dia 27, "Novembro" vai de 27/10 a 26/11.
+ * Sem dia de fechamento (0 ou 1), usa o mês do calendário.
+ */
+object Ciclo {
+    private fun usa(f: Int) = f in 2..28
+
+    fun mesDe(d: LocalDate, f: Int): YearMonth =
+        if (usa(f) && d.dayOfMonth >= f) YearMonth.from(d).plusMonths(1) else YearMonth.from(d)
+
+    fun mesDe(ms: Long, f: Int): YearMonth =
+        mesDe(Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate(), f)
+
+    fun inicio(m: YearMonth, f: Int): LocalDate = if (usa(f)) m.minusMonths(1).atDay(f) else m.atDay(1)
+    fun fim(m: YearMonth, f: Int): LocalDate = if (usa(f)) m.atDay(f).minusDays(1) else m.atEndOfMonth()
+    fun dias(m: YearMonth, f: Int): Int = (java.time.temporal.ChronoUnit.DAYS.between(inicio(m, f), fim(m, f)) + 1).toInt()
+}
+
 object Calculo {
     private val zona: ZoneId get() = ZoneId.systemDefault()
     private fun dia(ms: Long): LocalDate = Instant.ofEpochMilli(ms).atZone(zona).toLocalDate()
@@ -44,15 +62,17 @@ object Calculo {
     }
 
     fun calcular(todos: List<Lanc>, mes: YearMonth, p: Plano, hoje: LocalDate = LocalDate.now()): Metricas {
-        val doMes = todos.filter { YearMonth.from(dia(it.quando)) == mes }
+        val f = p.fechamento
+        val doMes = todos.filter { Ciclo.mesDe(dia(it.quando), f) == mes }
         val variaveis = doMes.filter(::ehVariavel).sumOf { it.valor }
         val investido = doMes.filter { it.tipo == Tipo.GASTO && it.cat == "invest" }.sumOf { it.valor }
 
-        val ehAtual = YearMonth.from(hoje) == mes
-        val diasNoMes = mes.lengthOfMonth()
+        val mesHoje = Ciclo.mesDe(hoje, f)
+        val ehAtual = mesHoje == mes
+        val diasNoMes = Ciclo.dias(mes, f)
         val passados = when {
-            ehAtual -> hoje.dayOfMonth
-            mes.isBefore(YearMonth.from(hoje)) -> diasNoMes
+            ehAtual -> (java.time.temporal.ChronoUnit.DAYS.between(Ciclo.inicio(mes, f), hoje) + 1).toInt()
+            mes.isBefore(mesHoje) -> diasNoMes
             else -> 0
         }
         val media = if (passados > 0) variaveis / passados else 0L
@@ -68,13 +88,15 @@ object Calculo {
         } else null
 
         val anterior = mes.minusMonths(1)
-        val limiteDia = if (ehAtual) hoje.dayOfMonth else diasNoMes
+        val limiteDia = if (ehAtual) passados else diasNoMes
+        val inicioAnterior = Ciclo.inicio(anterior, f)
         val mesPassado = todos.filter {
             val d = dia(it.quando)
-            YearMonth.from(d) == anterior && d.dayOfMonth <= limiteDia && ehVariavel(it)
+            Ciclo.mesDe(d, f) == anterior &&
+                java.time.temporal.ChronoUnit.DAYS.between(inicioAnterior, d) < limiteDia && ehVariavel(it)
         }.sumOf { it.valor }
 
-        val desde = inicioFatura(hoje, p.fechamento)
+        val desde = if (f in 2..28) Ciclo.inicio(mesHoje, f) else inicioFatura(hoje, f)
         val cartao = todos.filter {
             it.tipo == Tipo.GASTO && it.cartao != null && !dia(it.quando).isBefore(desde)
         }.sumOf { it.valor }
