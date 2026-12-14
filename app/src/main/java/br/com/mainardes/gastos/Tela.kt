@@ -168,7 +168,8 @@ fun TelaPrincipal(
 
     val doMes = remember(itens, mes, plano) { itens.filter { Ciclo.mesDe(it.quando, plano.fechamento) == mes } }
     val m = remember(itens, mes, plano, retomadas) { Calculo.calcular(itens, mes, plano) }
-    val gastos = doMes.filter { it.tipo == Tipo.GASTO && !it.fixo && !Cats.ehCofrinho(it.cat) }
+    val gastos = doMes.filter { it.tipo == Tipo.GASTO && !it.fixo && !Cats.ehCofrinho(it.cat) && !Cats.ehTransferencia(it.cat) }
+    val pendentes = remember(itens) { itens.filter { it.pendente }.sortedBy { it.quando } }
     val totalGastos = gastos.sumOf { it.valor }
     val lista = doMes.filter { filtro == null || it.cat == filtro }.sortedByDescending { it.quando }
     val porDia = lista.groupBy { dataDe(it.quando).toLocalDate() }
@@ -212,6 +213,12 @@ fun TelaPrincipal(
                     proximo = { mes = mes.plusMonths(1); filtro = null })
             }
             if (!leitura || !sms) item { Configuracao(leitura, sms, onAtivarLeitura, onImportarSms) }
+            if (pendentes.isNotEmpty()) item {
+                ParaResponder(pendentes) { l ->
+                    mes = Ciclo.mesDe(l.quando, plano.fechamento)
+                    editando = l
+                }
+            }
             if (mes == mesAtual && temAnterior && !avisoDispensado && Repo.texto("fechamentoVisto") != mesAnt.toString()) item {
                 AvisoFechou(mesAnt, sobraAnterior,
                     onVer = { Repo.guardarTexto("fechamentoVisto", mesAnt.toString()); verFechamento = mesAnt },
@@ -341,6 +348,29 @@ private fun Barra(fracao: Float, cor: Color, altura: Int = 8) {
     }
 }
 
+/** Lançamentos capturados do banco que ainda esperam a sua resposta. */
+@Composable
+private fun ParaResponder(pendentes: List<Lanc>, onAbrir: (Lanc) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val entradas = pendentes.count { it.tipo == Tipo.ENTRADA }
+    val saidas = pendentes.size - entradas
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Ambar.copy(alpha = .14f))
+        .clickable { onAbrir(pendentes.first()) }.padding(16.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                if (pendentes.size == 1) "1 lançamento esperando sua resposta" else "${pendentes.size} lançamentos esperando sua resposta",
+                fontWeight = FontWeight.Bold)
+            Text(
+                listOfNotNull(
+                    if (saidas > 0) "$saidas ${if (saidas == 1) "saída" else "saídas"}: gasto (qual categoria?) ou transferência entre contas?" else null,
+                    if (entradas > 0) "$entradas ${if (entradas == 1) "entrada" else "entradas"}: salário, renda extra ou transferência?" else null,
+                ).joinToString("\n"),
+                style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+            Text("Toque para responder", style = MaterialTheme.typography.labelLarge, color = cs.primary)
+        }
+    }
+}
+
 @Composable
 private fun Configuracao(leitura: Boolean, sms: Boolean, onAtivar: () -> Unit, onSms: () -> Unit) {
     val cs = MaterialTheme.colorScheme
@@ -446,6 +476,7 @@ private fun PlanoDoMes(m: Metricas, onAjustar: () -> Unit, onVerFechamento: (() 
             }
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 LinhaPlano(null, if (m.rendaDoSalario) "Salário recebido" else "Renda mensal", reais0(m.renda))
+                if (m.rendaExtra > 0) LinhaPlano(null, "Renda extra", "+ " + reais0(m.rendaExtra))
                 LinhaPlano(corFixos, "Gastos fixos", "− " + reais0(m.fixos))
                 LinhaPlano(corVar, "Gastos variáveis (cartão e outros)", "− " + reais0(m.variaveis))
                 if (m.pixEnviados > 0) LinhaPlano(CorPix, "Saída PIX", "− " + reais0(m.pixEnviados))
@@ -665,7 +696,7 @@ private fun CabecalhoDia(dia: LocalDate, ls: List<Lanc>) {
         hoje.minusDays(1) -> "Ontem"
         else -> dia.format(DateTimeFormatter.ofPattern("EEEE, d", ptBR)).replaceFirstChar { it.uppercase() }
     }
-    val total = ls.filter { it.tipo == Tipo.GASTO }.sumOf { it.valor }
+    val total = ls.filter { it.tipo == Tipo.GASTO && !Cats.ehTransferencia(it.cat) }.sumOf { it.valor }
     Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 6.dp)) {
         Text(nome, style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant, modifier = Modifier.weight(1f))
         if (total > 0) Text(reais0(total), style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
@@ -679,11 +710,13 @@ private fun Linha(l: Lanc, onClick: () -> Unit) {
     val c = todas.firstOrNull { it.id == l.cat } ?: Cats.get(l.cat)
     val hora = dataDe(l.quando).toLocalTime()
     val detalhe = listOfNotNull(
+        if (l.pendente) "responder" else null,
         c.nome,
         if (l.fixo && l.tipo == Tipo.GASTO) "fixo" else null,
         if (Cats.ehCofrinho(l.cat)) (if (l.tipo == Tipo.GASTO) "guardado" else "resgate") else null,
         if (l.tipo == Tipo.ENTRADA && l.cartao == null && l.cat == "receita") "não soma na renda" else null,
-        if (Calculo.ehPix(l) && l.tipo == Tipo.GASTO && !l.fixo) "saída PIX" else null,
+        if (Cats.ehTransferencia(l.cat)) (if (l.tipo == Tipo.GASTO) "saiu" else "entrou") + ", não conta" else null,
+        if (Calculo.ehPix(l) && l.tipo == Tipo.GASTO && !l.fixo && !Cats.ehTransferencia(l.cat)) "saída PIX" else null,
         l.cartao?.let { if (it.isBlank()) "cartão" else "cartão $it" },
         when (l.origem) {
             "sms", "notificacao" -> "%02d:%02d".format(hora.hour, hora.minute)
@@ -706,11 +739,18 @@ private fun Linha(l: Lanc, onClick: () -> Unit) {
             Text(l.desc, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(detalhe, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1)
         }
-        Text(
-            (if (l.tipo == Tipo.ENTRADA) "+ " else "") + reais(l.valor),
-            style = TextStyle(fontSize = 15.sp, fontFeatureSettings = "tnum", fontWeight = FontWeight.Medium),
-            color = if (l.tipo == Tipo.ENTRADA) cs.primary else cs.onSurface,
-        )
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                (if (l.tipo == Tipo.ENTRADA) "+ " else "") + reais(l.valor),
+                style = TextStyle(fontSize = 15.sp, fontFeatureSettings = "tnum", fontWeight = FontWeight.Medium),
+                color = when {
+                    Cats.ehTransferencia(l.cat) -> cs.onSurfaceVariant
+                    l.tipo == Tipo.ENTRADA -> cs.primary
+                    else -> cs.onSurface
+                },
+            )
+            if (l.pendente) Text("● responder", style = MaterialTheme.typography.labelSmall, color = Ambar, fontWeight = FontWeight.Bold)
+        }
     }
 }
 
@@ -740,17 +780,23 @@ private fun Editor(orig: Lanc?, mes: YearMonth, modelo: Lanc? = null, onFechar: 
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text(if (orig == null) "Novo lançamento" else "Editar lançamento",
+            Text(if (orig == null) "Novo lançamento" else if (orig.pendente) "O que foi isso?" else "Editar lançamento",
                 style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            if (orig?.pendente == true) {
+                Text(
+                    if (orig.tipo == Tipo.ENTRADA) "Entrou ${reais(orig.valor)}. É salário, renda extra ou só transferência entre suas contas?"
+                    else "Saiu ${reais(orig.valor)}. É gasto (em qual categoria?) ou só transferência entre suas contas?",
+                    style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = tipo == Tipo.GASTO,
                     onClick = { tipo = Tipo.GASTO; if (cat in Cats.ENTRADAS) cat = "outros" },
                     label = { Text("Gasto") })
                 FilterChip(selected = tipo == Tipo.ENTRADA,
-                    onClick = { tipo = Tipo.ENTRADA; if (!Cats.ehCofrinho(cat)) cat = "receita" },
+                    onClick = { tipo = Tipo.ENTRADA; if (!Cats.ehCofrinho(cat) && !Cats.ehTransferencia(cat)) cat = "receita" },
                     label = { Text("Entrada") })
             }
-            if (tipo == Tipo.GASTO && !Cats.ehCofrinho(cat)) Row(verticalAlignment = Alignment.CenterVertically) {
+            if (tipo == Tipo.GASTO && !Cats.ehCofrinho(cat) && !Cats.ehTransferencia(cat)) Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(if (tipo == Tipo.GASTO) "Gasto fixo" else "Já está na renda mensal", fontWeight = FontWeight.Medium)
                     Text(
@@ -772,14 +818,20 @@ private fun Editor(orig: Lanc?, mes: YearMonth, modelo: Lanc? = null, onFechar: 
                 leadingIcon = { Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(Color(c.cor))) },
             )
             val cofres = catsEditor.filter { it.guardar && (!it.oculta || it.id == cat) }
+            val transf = catsEditor.firstOrNull { it.id == Cats.TRANSF }
             if (tipo == Tipo.ENTRADA) {
                 Text("Tipo de entrada", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     catsEditor.filter { it.id in Cats.ENTRADAS }.forEach { Chip(it) }
+                    transf?.let { Chip(it) }
                 }
                 Text(
-                    if (cat == "salario") "O salário lançado no mês vira a renda do mês (no lugar do valor de Meus números)."
-                    else "Outras entradas ficam registradas, mas não somam na renda.",
+                    when (cat) {
+                        "salario" -> "O salário lançado no mês vira a renda do mês (no lugar do valor de Meus números)."
+                        "extra" -> "Renda extra soma na renda do mês e aumenta a sobra para investir."
+                        Cats.TRANSF -> "Dinheiro que veio de outra conta sua: não soma na renda."
+                        else -> "Outras entradas (reembolso, devolução...) ficam registradas, mas não somam na renda."
+                    },
                     style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                 if (cofres.isNotEmpty()) {
                     Text("Ou resgate de um cofrinho", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
@@ -788,11 +840,19 @@ private fun Editor(orig: Lanc?, mes: YearMonth, modelo: Lanc? = null, onFechar: 
                     }
                 }
                 if (orig?.chaveLoja != null && orig.tipo == Tipo.ENTRADA) {
-                    Text("O tipo escolhido vale também para as próximas entradas de ${orig.desc.removePrefix("Pix de ")}.",
+                    Text("Vale só para esta entrada. Nas próximas de ${orig.desc.removePrefix("Pix de ")} o app pergunta de novo.",
                         style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                 }
             }
             if (tipo == Tipo.GASTO) {
+                if (transf != null) {
+                    Text("Não é gasto?", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Chip(transf, "Só mudei de conta (transferência)")
+                    }
+                    if (cat == Cats.TRANSF) Text("Dinheiro que foi para outra conta sua: não conta como gasto.",
+                        style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                }
                 if (cofres.isNotEmpty()) {
                     Text("Guardar dinheiro em", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -801,7 +861,7 @@ private fun Editor(orig: Lanc?, mes: YearMonth, modelo: Lanc? = null, onFechar: 
                 }
                 Text("Categoria de gasto", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    catsEditor.filter { it.id !in Cats.ENTRADAS && !it.guardar && (!it.oculta || it.id == cat) }.forEach { c ->
+                    catsEditor.filter { it.id !in Cats.ENTRADAS && it.id != Cats.TRANSF && !it.guardar && (!it.oculta || it.id == cat) }.forEach { c ->
                         FilterChip(
                             selected = cat == c.id, onClick = { cat = c.id },
                             label = { Text(c.nome) },
@@ -813,7 +873,8 @@ private fun Editor(orig: Lanc?, mes: YearMonth, modelo: Lanc? = null, onFechar: 
                     AssistChip(onClick = { criarCat = true }, label = { Text("+ Nova categoria") })
                 }
                 if (orig?.chaveLoja != null && orig.tipo == Tipo.GASTO) {
-                    Text("O que você mudar aqui (categoria ou fixo) vale também para as próximas compras em ${orig.desc}.",
+                    Text("A categoria vale só para esta compra. Na próxima em ${orig.desc} o app pergunta de novo" +
+                        " (sugerindo a última que você escolheu). Só o \"gasto fixo\" vale para as próximas.",
                         style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                 }
             }
@@ -848,19 +909,20 @@ private fun Editor(orig: Lanc?, mes: YearMonth, modelo: Lanc? = null, onFechar: 
                                 val quando = d.atTime(if (d == dataDe(inicio).toLocalDate()) horaOrig else LocalTime.NOON)
                                     .atZone(zona).toInstant().toEpochMilli()
                                 val catFinal = when {
+                                    Cats.ehTransferencia(cat) -> cat
                                     tipo == Tipo.ENTRADA && (cat in Cats.ENTRADAS || Cats.ehCofrinho(cat)) -> cat
                                     tipo == Tipo.ENTRADA -> "receita"
                                     cat in Cats.ENTRADAS -> "outros"
                                     else -> cat
                                 }
                                 val descFinal = desc.trim().ifEmpty { if (tipo == Tipo.ENTRADA) "Entrada" else Cats.get(catFinal).nome }
-                                val fixoFinal = tipo == Tipo.GASTO && fixo && !Cats.ehCofrinho(catFinal)
+                                val fixoFinal = tipo == Tipo.GASTO && fixo && !Cats.ehCofrinho(catFinal) && !Cats.ehTransferencia(catFinal)
                                 if (orig == null) {
                                     Repo.adicionar(Lanc(Repo.novoId(), tipo, v, quando, descFinal, catFinal,
                                         "manual", null, null, null, fixoFinal))
                                 } else {
                                     Repo.atualizar(
-                                        orig.copy(tipo = tipo, valor = v, quando = quando, desc = descFinal, cat = catFinal, fixo = fixoFinal),
+                                        orig.copy(tipo = tipo, valor = v, quando = quando, desc = descFinal, cat = catFinal, fixo = fixoFinal, pendente = false),
                                         aprender = orig.cat != catFinal,
                                         aprenderFixo = orig.fixo != fixoFinal,
                                     )
@@ -869,7 +931,7 @@ private fun Editor(orig: Lanc?, mes: YearMonth, modelo: Lanc? = null, onFechar: 
                             }
                         }
                     },
-                ) { Text("Salvar") }
+                ) { Text(if (orig?.pendente == true) "Confirmar" else "Salvar") }
             }
         }
     }
@@ -893,7 +955,7 @@ private fun GerenciarCategorias(cats: List<Cat>, onFechar: () -> Unit) {
             }
             Text("Toque numa categoria para mudar o nome ou a cor.", style = MaterialTheme.typography.bodySmall,
                 color = cs.onSurfaceVariant, modifier = Modifier.padding(bottom = 8.dp))
-            cats.filter { it.id !in Cats.ENTRADAS }.forEach { c ->
+            cats.filter { it.id !in Cats.ENTRADAS && it.id != Cats.TRANSF }.forEach { c ->
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { editando = c }.padding(vertical = 10.dp, horizontal = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,

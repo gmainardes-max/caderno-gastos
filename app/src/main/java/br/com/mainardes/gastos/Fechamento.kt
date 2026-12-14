@@ -75,7 +75,7 @@ class DadosFechamento(itens: List<Lanc>, val mes: YearMonth, val plano: Plano) {
     val inicio: LocalDate = Ciclo.inicio(mes, f)
     val fim: LocalDate = Ciclo.fim(mes, f)
     private val doMes = itens.filter { Ciclo.mesDe(it.quando, f) == mes }
-    val variaveis = doMes.filter { it.tipo == Tipo.GASTO && !it.fixo && !Cats.ehCofrinho(it.cat) }
+    val variaveis = doMes.filter { it.tipo == Tipo.GASTO && !it.fixo && !Cats.ehCofrinho(it.cat) && !Cats.ehTransferencia(it.cat) }
     val fixosLancados = doMes.filter { it.tipo == Tipo.GASTO && it.fixo }.sumOf { it.valor }
     val porCategoria: List<Pair<String, Long>> = variaveis.groupBy { it.cat }
         .mapValues { (_, v) -> v.sumOf { it.valor } }.toList().sortedByDescending { it.second }

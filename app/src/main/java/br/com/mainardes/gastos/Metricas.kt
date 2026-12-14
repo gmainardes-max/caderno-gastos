@@ -8,7 +8,7 @@ import java.time.ZoneId
 /** Números do mês, todos em centavos. */
 data class Metricas(
     val renda: Long,              // renda mensal (Meus números)
-    val rendaExtra: Long,         // Pix e outras entradas que não estão na renda mensal
+    val rendaExtra: Long,         // entradas que você marcou como "Renda extra"
     val rendaTotal: Long,         // renda + rendaExtra
     val pixEnviados: Long,        // saída PIX (da conta, fora do cartão)
     val rendaDoSalario: Boolean,  // true: a renda do mês veio do salário lançado
@@ -78,7 +78,7 @@ object Calculo {
 
     /** Pix da conta (o "Pix pago com o cartão" fica no cartão). */
     fun ehPix(l: Lanc) = l.cartao == null && (l.chaveLoja?.startsWith("PIX ") == true || l.desc.startsWith("Pix ", ignoreCase = true))
-    private fun doDiaADia(l: Lanc) = l.tipo == Tipo.GASTO && !l.fixo && !Cats.ehCofrinho(l.cat)
+    private fun doDiaADia(l: Lanc) = l.tipo == Tipo.GASTO && !l.fixo && !Cats.ehCofrinho(l.cat) && !Cats.ehTransferencia(l.cat)
     private fun ehVariavel(l: Lanc) = doDiaADia(l) && !ehPix(l)
     private fun ehSaidaPix(l: Lanc) = doDiaADia(l) && ehPix(l)
     /** Estorno do cartão desconta do gasto; outras entradas que não são salário somam na renda. */
@@ -93,14 +93,15 @@ object Calculo {
     fun calcular(todos: List<Lanc>, mes: YearMonth, p: Plano, hoje: LocalDate = LocalDate.now()): Metricas {
         val f = p.fechamento
         val doMes = todos.filter { Ciclo.mesDe(dia(it.quando), f) == mes }
-        val estornos = doMes.filter { it.tipo == Tipo.ENTRADA && it.cartao != null }.sumOf { it.valor }
+        val estornos = doMes.filter { it.tipo == Tipo.ENTRADA && it.cartao != null && !Cats.ehTransferencia(it.cat) }.sumOf { it.valor }
         val variaveis = doMes.filter(::ehVariavel).sumOf { it.valor } - estornos
         val pix = doMes.filter(::ehSaidaPix).sumOf { it.valor }
-        // Pix recebidos não somam na renda: o salário também chega por Pix e ficaria duplicado.
-        val extra = 0L
+        // Só soma na renda o que você marcou como salário ou renda extra.
+        // Transferências entre suas contas e "Outras entradas" não somam.
+        val extra = doMes.filter { it.tipo == Tipo.ENTRADA && it.cartao == null && it.cat == "extra" }.sumOf { it.valor }
         val salario = doMes.filter { it.tipo == Tipo.ENTRADA && it.cat == "salario" }.sumOf { it.valor }
         val rendaMes = if (salario > 0) salario else p.renda
-        val rendaTotal = rendaMes
+        val rendaTotal = rendaMes + extra
         val diaADia = variaveis + pix
         // Guardado no mês: o que foi para os cofrinhos menos o que foi resgatado deles.
         val investido = doMes.filter { Cats.ehCofrinho(it.cat) }.sumOf { if (it.tipo == Tipo.GASTO) it.valor else -it.valor }

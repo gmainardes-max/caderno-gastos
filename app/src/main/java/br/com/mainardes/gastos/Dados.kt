@@ -24,6 +24,7 @@ data class Lanc(
     val cartao: String?,       // final do cartão
     val chaveLoja: String?,    // usada para aprender a categoria da loja
     val fixo: Boolean = false, // já faz parte dos gastos fixos do mês
+    val pendente: Boolean = false, // capturado do banco e ainda sem a sua resposta (gasto? salário? transferência?)
 )
 
 /** Os números do mês, em centavos. */
@@ -66,18 +67,23 @@ object Cats {
         Cat("reserva", "Reserva de emergência", 0xFF4A90D9, guardar = true),
         Cat("viagem", "Viagem", 0xFF1F9AA6, guardar = true),
         Cat("salario", "Salário", 0xFF1D5FA8),
+        Cat("extra", "Renda extra", 0xFF2E7D32),
         Cat("receita", "Outras entradas", 0xFF6B8E23),
+        Cat("transf", "Transferência entre contas", 0xFF607D8B),
     )
     private val _todas = MutableStateFlow(base)
     val todas: StateFlow<List<Cat>> = _todas
     val lista: List<Cat> get() = _todas.value
 
     /** Ficam no fim da lista, nesta ordem. */
-    val FIM = setOf("outros", "invest", "reserva", "viagem", "salario", "receita")
-    val ENTRADAS = setOf("salario", "receita")
+    val FIM = setOf("outros", "invest", "reserva", "viagem", "salario", "extra", "receita", "transf")
+    val ENTRADAS = setOf("salario", "extra", "receita")
+    /** Dinheiro que só mudou de conta: não é gasto nem renda. */
+    const val TRANSF = "transf"
+    fun ehTransferencia(id: String) = id == TRANSF
 
-    /** Opções de categoria para gastos (sem cofrinhos, entradas e ocultas). */
-    val gastos get() = lista.filter { it.id !in ENTRADAS && !it.guardar && !it.oculta }
+    /** Opções de categoria para gastos (sem cofrinhos, entradas, transferência e ocultas). */
+    val gastos get() = lista.filter { it.id !in ENTRADAS && it.id != TRANSF && !it.guardar && !it.oculta }
     /** Cofrinhos: lugares onde você guarda dinheiro. */
     val cofrinhos get() = lista.filter { it.guardar && !it.oculta }
     fun ehCofrinho(id: String) = lista.firstOrNull { it.id == id }?.guardar == true
@@ -89,7 +95,7 @@ object Cats {
     fun get(id: String) = lista.firstOrNull { it.id == id } ?: lista.firstOrNull { it.id == "outros" } ?: base[8]
 
     /** Categorias que não podem ser excluídas nem ocultadas. */
-    fun essencial(id: String) = id == "outros" || id == "receita" || id == "salario" || id == "invest"
+    fun essencial(id: String) = id in setOf("outros", "receita", "salario", "extra", "invest", TRANSF)
 
     val paleta = listOf(
         0xFFD9822B, 0xFFE0663A, 0xFFC8506B, 0xFFB5478E, 0xFF8A5CB8, 0xFF5B5FC7, 0xFF4A90D9,
@@ -341,11 +347,12 @@ object Repo {
             prefs.edit().putStringSet("lojasFixas", HashSet(lojasFixas)).apply()
             lista = lista.map { if (it.chaveLoja == loja && it.tipo == l.tipo) it.copy(fixo = l.fixo) else it }
         }
+        // A categoria escolhida vale só para este lançamento. Ela fica apenas como sugestão
+        // para a próxima compra no mesmo lugar, e o app pergunta de novo.
         if (aprender && loja != null) {
             val k = if (l.tipo == Tipo.ENTRADA) "E:$loja" else loja
             aprendidas[k] = l.cat
             prefs.edit().putString("aprendidas", JSONObject(aprendidas as Map<*, *>).toString()).apply()
-            lista = lista.map { if (it.chaveLoja == loja && it.tipo == l.tipo) it.copy(cat = l.cat) else it }
         }
         _itens.value = lista
         salvar()
@@ -401,6 +408,7 @@ object Repo {
         l.cartao?.let { put("cartao", it) }
         l.chaveLoja?.let { put("loja", it) }
         if (l.fixo) put("fixo", true)
+        if (l.pendente) put("pendente", true)
     }
 
     private fun deJson(o: JSONObject) = Lanc(
@@ -415,5 +423,6 @@ object Repo {
         cartao = o.optString("cartao").ifEmpty { null },
         chaveLoja = o.optString("loja").ifEmpty { null },
         fixo = o.optBoolean("fixo", false),
+        pendente = o.optBoolean("pendente", false),
     )
 }

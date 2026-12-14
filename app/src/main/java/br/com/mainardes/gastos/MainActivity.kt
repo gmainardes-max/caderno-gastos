@@ -173,7 +173,11 @@ class MainActivity : ComponentActivity() {
             .map { l ->
                 listOf(
                     Instant.ofEpochMilli(l.quando).atZone(zona).format(fmt),
-                    if (l.tipo == Tipo.GASTO) "Gasto" else "Entrada",
+                    when {
+                        Cats.ehTransferencia(l.cat) -> if (l.tipo == Tipo.GASTO) "Transferência (saída)" else "Transferência (entrada)"
+                        l.tipo == Tipo.GASTO -> "Gasto"
+                        else -> "Entrada"
+                    },
                     l.desc,
                     Cats.get(l.cat).nome,
                     l.cartao?.let { "Cartão final $it" } ?: if (l.origem == "manual") "Manual" else "Pix",

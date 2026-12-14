@@ -35,8 +35,11 @@ class CaptureService : NotificationListenerService() {
         if (sbn.packageName == packageName) return
         try {
             val achados = Leitor.daNotificacao(sbn.packageName, sbn.notification, sbn.postTime)
-            for (l in achados) {
-                if (Repo.capturadoParecido(l)) continue
+            for (achado in achados) {
+                if (Repo.capturadoParecido(achado)) continue
+                // Todo dinheiro que entra ou sai fica esperando a sua resposta
+                // (estorno do cartão não precisa: ele só desconta do gasto).
+                val l = if (achado.tipo == Tipo.ENTRADA && achado.cartao != null) achado else achado.copy(pendente = true)
                 if (Repo.adicionar(l) && avisar) Avisos.registrado(this, l)
             }
         } catch (e: Exception) { }
@@ -73,7 +76,7 @@ object Avisos {
         try { nm.deleteNotificationChannel("lancamentos") } catch (e: Exception) { }
         nm.createNotificationChannel(
             NotificationChannel(CANAL, "Compras registradas", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "Avisa a cada compra e deixa escolher a categoria"
+                description = "Pergunta, a cada entrada e saída, se é gasto, salário, renda extra ou transferência"
             }
         )
     }
@@ -95,33 +98,53 @@ object Avisos {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     )
 
-    /** Aviso de compra com botões para trocar a categoria na hora. */
+    /**
+     * Aviso a cada dinheiro que entra ou sai, com a pergunta e os botões de resposta.
+     * Entrada: salário, renda extra ou transferência entre contas.
+     * Saída: gasto (na categoria sugerida ou outra) ou transferência entre contas.
+     */
     fun registrado(ctx: Context, l: Lanc) {
         if (!podeAvisar(ctx)) return
         criarCanal(ctx)
         val c = Cats.get(l.cat)
-        val horas = Conselhos.horasDeTrabalho(l.valor, Repo.plano.value.renda)
         val b = NotificationCompat.Builder(ctx, CANAL)
             .setSmallIcon(R.drawable.ic_stat)
-            .setContentTitle("${reais(l.valor)} · ${l.desc}")
             .setContentIntent(abrirApp(ctx, l.id))
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-        if (l.tipo == Tipo.ENTRADA) {
-            b.setContentTitle("Pix recebido: ${reais(l.valor)}")
-                .setContentText(if (l.cat == "salario") "${l.desc} · salário (vira a renda do mês)" else l.desc)
-            if (l.cat != "salario") b.addAction(0, "É salário", escolher(ctx, l.id, "salario", 9))
+        if (l.tipo == Tipo.ENTRADA && l.cartao != null) {
+            b.setContentTitle("Estorno no cartão: ${reais(l.valor)}").setContentText(l.desc)
+        } else if (l.tipo == Tipo.ENTRADA) {
+            val texto = "${l.desc}\nÉ salário, renda extra ou só transferência entre suas contas?"
+            b.setContentTitle("Entrou ${reais(l.valor)}")
+                .setContentText("É salário, renda extra ou transferência?")
+                .setStyle(NotificationCompat.BigTextStyle().bigText(texto))
+                .addAction(0, "Salário", escolher(ctx, l.id, "salario", 1))
+                .addAction(0, "Renda extra", escolher(ctx, l.id, "extra", 2))
+                .addAction(0, "Transferência", escolher(ctx, l.id, Cats.TRANSF, 3))
         } else {
-            val texto = "Anotei em ${c.nome}" + (if (l.fixo) " (gasto fixo)" else "") + ". É outra coisa? Escolha abaixo."
-            b.setContentText(texto)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(
-                    texto + (horas?.let { "\nCustou $it do seu trabalho." } ?: "")))
-            val alternativas = Repo.categoriasMaisUsadas(excluir = l.cat).take(2)
-            alternativas.forEachIndexed { i, id ->
-                b.addAction(0, Cats.get(id).nome, escolher(ctx, l.id, id, i))
+            val horas = Conselhos.horasDeTrabalho(l.valor, Repo.plano.value.renda)
+            val ehPix = Calculo.ehPix(l)
+            val sugestaoTransf = Cats.ehTransferencia(l.cat)
+            val pergunta = if (ehPix) "É gasto ou só mudou dinheiro de conta?" else "É gasto? Em qual categoria?"
+            val texto = "${l.desc}\n$pergunta" +
+                (if (!sugestaoTransf) " Sugestão: ${c.nome}" + (if (l.fixo) " (gasto fixo)" else "") + "." else "") +
+                (horas?.takeIf { !sugestaoTransf }?.let { "\nCustou $it do seu trabalho." } ?: "")
+            b.setContentTitle("Saiu ${reais(l.valor)} · ${l.desc}")
+                .setContentText(pergunta)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(texto))
+            if (sugestaoTransf) {
+                b.addAction(0, "Transferência", escolher(ctx, l.id, Cats.TRANSF, 1))
+                Repo.categoriasMaisUsadas(excluir = l.cat).firstOrNull()?.let { id ->
+                    b.addAction(0, "Gasto: ${Cats.get(id).nome}", escolher(ctx, l.id, id, 2))
+                }
+                b.addAction(0, "Outra categoria…", abrirApp(ctx, l.id))
+            } else {
+                b.addAction(0, "Gasto: ${c.nome}", escolher(ctx, l.id, l.cat, 1))
+                b.addAction(0, "Outra categoria…", abrirApp(ctx, l.id))
+                b.addAction(0, if (ehPix) "Transferência" else "Não é gasto", escolher(ctx, l.id, Cats.TRANSF, 3))
             }
-            b.addAction(0, "Outra…", abrirApp(ctx, l.id))
         }
         try { NotificationManagerCompat.from(ctx).notify(l.id.hashCode(), b.build()) } catch (e: SecurityException) { }
     }
@@ -131,7 +154,10 @@ object Avisos {
         val n = NotificationCompat.Builder(ctx, CANAL)
             .setSmallIcon(R.drawable.ic_stat)
             .setContentTitle("${reais(l.valor)} · ${l.desc}")
-            .setContentText("Salvo em ${Cats.get(l.cat).nome} ✓")
+            .setContentText(
+                if (Cats.ehTransferencia(l.cat)) "Salvo como transferência entre contas (não conta como gasto nem renda) ✓"
+                else if (l.tipo == Tipo.ENTRADA) "Salvo como ${Cats.get(l.cat).nome} ✓"
+                else "Salvo em ${Cats.get(l.cat).nome} ✓")
             .setContentIntent(abrirApp(ctx, l.id))
             .setOnlyAlertOnce(true)
             .setSilent(true)
@@ -187,13 +213,15 @@ class EscolhaCategoria : android.content.BroadcastReceiver() {
         val cat = intent.getStringExtra("cat") ?: return
         val l = Repo.itens.value.firstOrNull { it.id == id } ?: return
         if (cat == "__salario") {
-            val n = l.copy(fixo = true)
+            val n = l.copy(fixo = true, pendente = false)
             Repo.atualizar(n, aprender = false, aprenderFixo = true)
             NotificationManagerCompat.from(ctx).cancel(l.id.hashCode())
             return
         }
-        val novo = l.copy(cat = cat)
-        Repo.atualizar(novo, aprender = l.cat != cat)
+        val tipo = if (cat == "salario" || cat == "extra") Tipo.ENTRADA else l.tipo
+        val novo = l.copy(cat = cat, tipo = tipo, pendente = false,
+            fixo = l.fixo && tipo == Tipo.GASTO && !Cats.ehTransferencia(cat) && !Cats.ehCofrinho(cat))
+        Repo.atualizar(novo, aprender = true)
         Avisos.confirmado(ctx, novo)
     }
 }
