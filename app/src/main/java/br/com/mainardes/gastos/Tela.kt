@@ -774,6 +774,8 @@ private fun Editor(orig: Lanc?, mes: YearMonth, modelo: Lanc? = null, onFechar: 
     var data by remember { mutableStateOf(dataDe(inicio).format(fmtData)) }
     var erro by remember { mutableStateOf("") }
     var confirmar by remember { mutableStateOf(false) }
+    var parcelasTxt by remember { mutableStateOf("1") }
+    val podeParcelar = orig == null || (orig.grupo == null && orig.origem != "previsto")
 
     ModalBottomSheet(onDismissRequest = onFechar, sheetState = estado, containerColor = cs.surface) {
         Column(
@@ -881,6 +883,27 @@ private fun Editor(orig: Lanc?, mes: YearMonth, modelo: Lanc? = null, onFechar: 
             OutlinedTextField(data, { data = it }, label = { Text("Data (dd/mm/aaaa)") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.fillMaxWidth())
+            if (tipo == Tipo.GASTO && !Cats.ehCofrinho(cat) && !Cats.ehTransferencia(cat) && podeParcelar) {
+                OutlinedTextField(parcelasTxt, { t -> parcelasTxt = t.filter { it.isDigit() }.take(2) },
+                    label = { Text("Parcelas (compra parcelada)") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth())
+                val n = parcelasTxt.toIntOrNull() ?: 1
+                val v = lerValor(valor)
+                if (n > 1 && v != null && v > 0) Text(
+                    "${reais(v)} em ${n}x de ${reais(v / n)}: a 1ª fica na data acima e as outras entram uma por mês, como parcela futura.",
+                    style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+            }
+            if (orig?.grupo != null) {
+                val todas = Repo.parcelasDe(orig)
+                if (todas.size > 1) {
+                    val f = Repo.plano.value.fechamento
+                    Text("Compra de ${reais(todas.sumOf { it.valor })} em ${todas.size}x: " +
+                        todas.joinToString(" · ") { x -> nomeMesCurto(Ciclo.mesDe(x.quando, f)) + " " + reais(x.valor) } +
+                        ". A categoria vale para todas; excluir apaga as parcelas futuras.",
+                        style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                }
+            }
             if (orig != null && orig.tipo == Tipo.GASTO) {
                 Conselhos.horasDeTrabalho(orig.valor, Repo.plano.value.renda)?.let { h ->
                     Text("Esse gasto custou $h do seu trabalho.", style = MaterialTheme.typography.bodyMedium,
@@ -917,7 +940,13 @@ private fun Editor(orig: Lanc?, mes: YearMonth, modelo: Lanc? = null, onFechar: 
                                 }
                                 val descFinal = desc.trim().ifEmpty { if (tipo == Tipo.ENTRADA) "Entrada" else Cats.get(catFinal).nome }
                                 val fixoFinal = tipo == Tipo.GASTO && fixo && !Cats.ehCofrinho(catFinal) && !Cats.ehTransferencia(catFinal)
-                                if (orig == null) {
+                                val nParc = (parcelasTxt.toIntOrNull() ?: 1).coerceIn(1, 48)
+                                if (nParc > 1 && tipo == Tipo.GASTO && podeParcelar && !Cats.ehCofrinho(catFinal) && !Cats.ehTransferencia(catFinal)) {
+                                    val base = (orig ?: Lanc(Repo.novoId(), tipo, v, quando, descFinal, catFinal,
+                                        "manual", null, null, null, fixoFinal))
+                                        .copy(valor = v, quando = quando, desc = descFinal, cat = catFinal, fixo = fixoFinal, pendente = false)
+                                    Repo.trocarPorParcelas(orig?.id, Leitor.parcelar(base, nParc))
+                                } else if (orig == null) {
                                     Repo.adicionar(Lanc(Repo.novoId(), tipo, v, quando, descFinal, catFinal,
                                         "manual", null, null, null, fixoFinal))
                                 } else {

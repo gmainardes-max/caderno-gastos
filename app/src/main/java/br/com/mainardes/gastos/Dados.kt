@@ -344,6 +344,12 @@ object Repo {
         val p1 = parcelas.first()
         if (p1.chave != null && (p1.chave in chaves || p1.chave in ignoradas)) return null to null
         val total = parcelas.sumOf { it.valor }
+        // A mesma compra já foi dividida (pelo aviso anterior ou por você, na mão)?
+        val totais = totaisDosGrupos()
+        if (_itens.value.any {
+                it.grupo != null && it.origem != "previsto" && it.tipo == Tipo.GASTO && totais[it.grupo] == total &&
+                    kotlin.math.abs(it.quando - p1.quando) <= 20 * 60_000L
+            }) return null to null
         val inteira = _itens.value.firstOrNull {
             it.grupo == null && (it.origem == "sms" || it.origem == "notificacao") && it.tipo == Tipo.GASTO &&
                 it.valor == total && kotlin.math.abs(it.quando - p1.quando) <= 20 * 60_000L
@@ -405,6 +411,13 @@ object Repo {
         }
         _itens.value = lista
         salvar()
+    }
+
+    /** Troca um lançamento (ou nenhum, se for novo) pelas parcelas da compra. */
+    @Synchronized
+    fun trocarPorParcelas(origId: String?, parcelas: List<Lanc>) {
+        if (origId != null) remover(origId, comParcelas = false)
+        adicionarVarios(parcelas)
     }
 
     /** Apagar a compra apaga também as parcelas futuras dela. */

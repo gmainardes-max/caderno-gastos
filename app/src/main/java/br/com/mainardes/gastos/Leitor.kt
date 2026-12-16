@@ -172,7 +172,7 @@ object Leitor {
                     id = Repo.novoId(), valor = cada, desc = desc,
                     quando = d.atZone(zona).toInstant().toEpochMilli(),
                     origem = "previsto", pendente = false, grupo = grupo,
-                    chave = "PREV|${compra.cartao}|$cada|$k/$n|${compra.chaveLoja}",
+                    chave = "PREV|${compra.cartao}|$cada|$k/$n|${compra.chaveLoja}|${compra.quando / 60_000}",
                 )
             }
         }
