@@ -25,6 +25,7 @@ data class Lanc(
     val chaveLoja: String?,    // usada para aprender a categoria da loja
     val fixo: Boolean = false, // já faz parte dos gastos fixos do mês
     val pendente: Boolean = false, // capturado do banco e ainda sem a sua resposta (gasto? salário? transferência?)
+    val grupo: String? = null,     // compra parcelada: todas as parcelas têm o mesmo grupo
 )
 
 /** Os números do mês, em centavos. */
@@ -309,11 +310,52 @@ object Repo {
     fun sugerirCategoriaEntrada(chaveLoja: String?): String =
         chaveLoja?.let { aprendidas["E:$it"] }?.takeIf { id -> Cats.lista.any { it.id == id } } ?: "receita"
 
-    /** Já existe um aviso igual (mesmo tipo e valor) capturado até 20 minutos antes ou depois? */
+    /**
+     * Já existe um aviso igual (mesmo tipo e valor) capturado até 20 minutos antes ou depois?
+     * Para compra parcelada, o valor total da compra também conta (o app do banco avisa o total).
+     */
     @Synchronized
-    fun capturadoParecido(l: Lanc): Boolean = _itens.value.any {
-        (it.origem == "sms" || it.origem == "notificacao") && it.tipo == l.tipo && it.valor == l.valor &&
-            kotlin.math.abs(it.quando - l.quando) <= 20 * 60_000L
+    fun capturadoParecido(l: Lanc): Boolean {
+        val totais = totaisDosGrupos()
+        return _itens.value.any {
+            (it.origem == "sms" || it.origem == "notificacao") && it.tipo == l.tipo &&
+                kotlin.math.abs(it.quando - l.quando) <= 20 * 60_000L &&
+                (it.valor == l.valor || (it.grupo != null && totais[it.grupo] == l.valor))
+        }
+    }
+
+    private fun totaisDosGrupos(): Map<String, Long> = _itens.value.filter { it.grupo != null }
+        .groupBy { it.grupo!! }.mapValues { e -> e.value.sumOf { it.valor } }
+
+    /** Todas as parcelas da mesma compra (inclusive a própria). */
+    fun parcelasDe(l: Lanc): List<Lanc> =
+        if (l.grupo == null) listOf(l) else _itens.value.filter { it.grupo == l.grupo }.sortedBy { it.quando }
+
+    /**
+     * Registra uma compra parcelada: a 1ª parcela no mês da compra e as outras, uma por mês, nos meses seguintes.
+     * Se a mesma compra já tinha entrado inteira (aviso do app do banco ou versão antiga do app),
+     * ela é trocada pelas parcelas, mantendo a categoria que você escolheu.
+     * Retorna a 1ª parcela, se entrou, e o id do lançamento inteiro que foi trocado.
+     */
+    @Synchronized
+    fun adicionarParcelado(parcelas: List<Lanc>): Pair<Lanc?, String?> {
+        if (parcelas.isEmpty()) return null to null
+        val chaves = _itens.value.mapNotNull { it.chave }.toSet()
+        val p1 = parcelas.first()
+        if (p1.chave != null && (p1.chave in chaves || p1.chave in ignoradas)) return null to null
+        val total = parcelas.sumOf { it.valor }
+        val inteira = _itens.value.firstOrNull {
+            it.grupo == null && (it.origem == "sms" || it.origem == "notificacao") && it.tipo == Tipo.GASTO &&
+                it.valor == total && kotlin.math.abs(it.quando - p1.quando) <= 20 * 60_000L
+        }
+        var novas = parcelas
+        if (inteira != null) {
+            novas = parcelas.mapIndexed { i, x ->
+                x.copy(cat = inteira.cat, fixo = inteira.fixo, pendente = if (i == 0) inteira.pendente else false)
+            }
+            remover(inteira.id, comParcelas = false)
+        }
+        return (if (adicionarVarios(novas) > 0) novas.first() else null) to inteira?.id
     }
 
     /** Retorna true se o lançamento era novo. */
@@ -347,6 +389,13 @@ object Repo {
             prefs.edit().putStringSet("lojasFixas", HashSet(lojasFixas)).apply()
             lista = lista.map { if (it.chaveLoja == loja && it.tipo == l.tipo) it.copy(fixo = l.fixo) else it }
         }
+        // Compra parcelada: a resposta vale para as parcelas que ainda vão vir.
+        if (l.grupo != null) {
+            lista = lista.map {
+                if (it.id != l.id && it.grupo == l.grupo && it.origem == "previsto")
+                    it.copy(cat = l.cat, tipo = l.tipo, fixo = l.fixo) else it
+            }
+        }
         // A categoria escolhida vale só para este lançamento. Ela fica apenas como sugestão
         // para a próxima compra no mesmo lugar, e o app pergunta de novo.
         if (aprender && loja != null) {
@@ -358,14 +407,17 @@ object Repo {
         salvar()
     }
 
+    /** Apagar a compra apaga também as parcelas futuras dela. */
     @Synchronized
-    fun remover(id: String) {
+    fun remover(id: String, comParcelas: Boolean = true) {
         val alvo = _itens.value.firstOrNull { it.id == id } ?: return
-        alvo.chave?.let {
-            ignoradas.add(it)
-            prefs.edit().putStringSet("ignoradas", HashSet(ignoradas)).apply()
-        }
-        _itens.value = _itens.value.filter { it.id != id }
+        val sair = if (comParcelas && alvo.grupo != null && alvo.origem != "previsto")
+            _itens.value.filter { it.id == id || (it.grupo == alvo.grupo && it.origem == "previsto") }
+        else listOf(alvo)
+        sair.mapNotNull { it.chave }.forEach { ignoradas.add(it) }
+        prefs.edit().putStringSet("ignoradas", HashSet(ignoradas)).apply()
+        val ids = sair.map { it.id }.toSet()
+        _itens.value = _itens.value.filter { it.id !in ids }
         salvar()
     }
 
@@ -409,6 +461,7 @@ object Repo {
         l.chaveLoja?.let { put("loja", it) }
         if (l.fixo) put("fixo", true)
         if (l.pendente) put("pendente", true)
+        l.grupo?.let { put("grupo", it) }
     }
 
     private fun deJson(o: JSONObject) = Lanc(
@@ -424,5 +477,6 @@ object Repo {
         chaveLoja = o.optString("loja").ifEmpty { null },
         fixo = o.optBoolean("fixo", false),
         pendente = o.optBoolean("pendente", false),
+        grupo = o.optString("grupo").ifEmpty { null },
     )
 }

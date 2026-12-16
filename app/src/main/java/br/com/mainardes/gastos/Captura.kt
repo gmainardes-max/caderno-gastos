@@ -35,7 +35,16 @@ class CaptureService : NotificationListenerService() {
         if (sbn.packageName == packageName) return
         try {
             val achados = Leitor.daNotificacao(sbn.packageName, sbn.notification, sbn.postTime)
-            for (achado in achados) {
+            // Compra parcelada: a 1ª parcela pergunta a categoria; as outras ficam nos próximos meses.
+            for (parcelas in achados.filter { it.grupo != null }.groupBy { it.grupo }.values) {
+                val primeira = parcelas.first().copy(pendente = true)
+                val (nova, trocada) = Repo.adicionarParcelado(listOf(primeira) + parcelas.drop(1))
+                trocada?.let { NotificationManagerCompat.from(this).cancel(it.hashCode()) }
+                if (nova != null && (avisar || trocada != null)) {
+                    if (nova.pendente) Avisos.registrado(this, nova) else Avisos.confirmado(this, nova)
+                }
+            }
+            for (achado in achados.filter { it.grupo == null }) {
                 if (Repo.capturadoParecido(achado)) continue
                 // Todo dinheiro que entra ou sai fica esperando a sua resposta
                 // (estorno do cartão não precisa: ele só desconta do gasto).
@@ -64,7 +73,10 @@ object ImportadorSms {
                 achados += Leitor.compras(corpo, "sms")
             }
         }
-        return Repo.adicionarVarios(achados)
+        var n = Repo.adicionarVarios(achados.filter { it.grupo == null })
+        for (parcelas in achados.filter { it.grupo != null }.groupBy { it.grupo }.values)
+            if (Repo.adicionarParcelado(parcelas).first != null) n++
+        return n
     }
 }
 
@@ -128,7 +140,7 @@ object Avisos {
             val ehPix = Calculo.ehPix(l)
             val sugestaoTransf = Cats.ehTransferencia(l.cat)
             val pergunta = if (ehPix) "É gasto ou só mudou dinheiro de conta?" else "É gasto? Em qual categoria?"
-            val texto = "${l.desc}\n$pergunta" +
+            val texto = "${l.desc}\n" + (textoParcelas(l)?.let { "$it\n" } ?: "") + "$pergunta" +
                 (if (!sugestaoTransf) " Sugestão: ${c.nome}" + (if (l.fixo) " (gasto fixo)" else "") + "." else "") +
                 (horas?.takeIf { !sugestaoTransf }?.let { "\nCustou $it do seu trabalho." } ?: "")
             b.setContentTitle("Saiu ${reais(l.valor)} · ${l.desc}")
@@ -149,6 +161,18 @@ object Avisos {
         try { NotificationManagerCompat.from(ctx).notify(l.id.hashCode(), b.build()) } catch (e: SecurityException) { }
     }
 
+    /** "Compra de R$ 358,00 em 2x de R$ 179,00 · a 2ª parcela entra em janeiro." */
+    private fun textoParcelas(l: Lanc): String? {
+        if (l.grupo == null) return null
+        val todas = Repo.parcelasDe(l)
+        if (todas.size < 2) return null
+        val p = Repo.plano.value
+        val meses = todas.drop(1).map { Ciclo.mesDe(it.quando, p.fechamento) }.distinct()
+        val quando = if (meses.size == 1) "a 2ª parcela entra em ${nomeMes(meses[0]).lowercase()}"
+                     else "as outras entram de ${nomeMes(meses.first()).lowercase()} a ${nomeMes(meses.last()).lowercase()}"
+        return "Compra de ${reais(todas.sumOf { it.valor })} em ${todas.size}x de ${reais(todas.last().valor)} · $quando."
+    }
+
     fun confirmado(ctx: Context, l: Lanc) {
         if (!podeAvisar(ctx)) return
         val n = NotificationCompat.Builder(ctx, CANAL)
@@ -157,7 +181,7 @@ object Avisos {
             .setContentText(
                 if (Cats.ehTransferencia(l.cat)) "Salvo como transferência entre contas (não conta como gasto nem renda) ✓"
                 else if (l.tipo == Tipo.ENTRADA) "Salvo como ${Cats.get(l.cat).nome} ✓"
-                else "Salvo em ${Cats.get(l.cat).nome} ✓")
+                else "Salvo em ${Cats.get(l.cat).nome} ✓" + (textoParcelas(l)?.let { " $it" } ?: ""))
             .setContentIntent(abrirApp(ctx, l.id))
             .setOnlyAlertOnce(true)
             .setSilent(true)

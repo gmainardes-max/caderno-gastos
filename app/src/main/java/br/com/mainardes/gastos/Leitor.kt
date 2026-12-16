@@ -2,6 +2,7 @@ package br.com.mainardes.gastos
 
 import android.app.Notification
 import android.os.Bundle
+import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.util.Locale
@@ -12,6 +13,7 @@ import java.util.Locale
  * SMS / RCS do Bradesco Cartões:
  *   BRADESCO CARTOES: COMPRA APROVADA NO CARTAO FINAL 1234 EM 17/11/2026 21:36.
  *   VALOR DE R$ 227,38 SUPERMERCADO EXEMPLO       CURITIBA.
+ *   (formato novo, parcelado) ... EM 16/12/2026 00:19 NO VALOR DE R$ 358,00 EM 2 X MP*EVOLS      OSASCO.
  *
  * Notificação do app Bradesco:
  *   Pix recebido — Você recebeu um Pix de R$ 0,01 de FULANO
@@ -19,7 +21,7 @@ import java.util.Locale
 object Leitor {
 
     private val CARTAO = Regex(
-        """COMPRA APROVADA NO CARTAO FINAL (\d{4}) EM (\d{2})/(\d{2})/(\d{4}) (\d{2}):(\d{2})\.?\s*VALOR DE R\$\s?([\d.]+,\d{2})[ \t]+([^\n]+?)\.?[ \t]*(?=BRADESCO CARTOES|$)""",
+        """COMPRA APROVADA NO CARTAO FINAL (\d{4}) EM (\d{2})/(\d{2})/(\d{4}) (\d{2}):(\d{2})\.?\s*(?:NO\s+)?VALOR DE R\$\s?([\d.]+,\d{2})(?:\s+EM\s+(\d{1,2})\s*X)?\s+([^\n]+?)\.?[ \t]*(?=BRADESCO CARTOES|$)""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE)
     )
     private val VALOR = Regex("""R\$\s?([\d.]+,\d{2})""")
@@ -135,36 +137,77 @@ object Leitor {
     fun chaveLoja(loja: String): String =
         loja.uppercase().replace(Regex("[^A-Z ]"), " ").replace(Regex("\\s+"), " ").trim().take(24)
 
-    /** Todas as compras de cartão encontradas num texto (pode ter várias mensagens juntas). */
+    /**
+     * Todas as compras de cartão encontradas num texto (pode ter várias mensagens juntas).
+     * Compra parcelada ("EM 2 X") vira uma parcela por mês: a 1ª no mês da compra e as
+     * outras como parcela futura nos meses seguintes, todas com o mesmo grupo.
+     */
     fun compras(texto: String, origem: String): List<Lanc> =
-        CARTAO.findAll(texto).mapNotNull { m ->
+        CARTAO.findAll(texto).flatMap { m ->
             val g = m.groupValues
-            val cartao = g[1]
-            val (dd, mm, aaaa, hh, mi) = listOf(g[2], g[3], g[4], g[5], g[6]).map { it.toInt() }
-            val valor = centavos(g[7]) ?: return@mapNotNull null
-            val bruto = g[8].trim()
-            // Loja e cidade vêm separadas por vários espaços; telefones no fim são removidos.
-            val partes = bruto.split(Regex("\\s{2,}"))
-            var loja = if (partes.size >= 2) partes.dropLast(1).joinToString(" ") else semCidade(bruto)
-            loja = loja.replace(Regex("""\s*\+?\d{8,}\s*$"""), "").trim().ifEmpty { bruto }
-            val quando = try {
-                LocalDateTime.of(aaaa, mm, dd, hh, mi).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-            } catch (e: Exception) { return@mapNotNull null }
-            val ck = chaveLoja(loja)
-            Lanc(
-                id = Repo.novoId(),
-                tipo = Tipo.GASTO,
-                valor = valor,
-                quando = quando,
-                desc = bonito(loja),
-                cat = Repo.sugerirCategoria(ck, loja.uppercase()),
-                origem = origem,
-                chave = "C|$cartao|%04d%02d%02d%02d%02d|$valor".format(aaaa, mm, dd, hh, mi),
-                cartao = cartao,
-                chaveLoja = ck,
-                fixo = Repo.ehLojaFixa(ck),
-            )
+            val c = compra(g, origem) ?: return@flatMap emptySequence<Lanc>()
+            val n = g[8].toIntOrNull()?.takeIf { it in 2..48 } ?: 1
+            (if (n > 1) parcelar(c, n) else listOf(c)).asSequence()
         }.toList()
+
+    /** Divide o valor total em [n] parcelas (os centavos que sobram ficam na 1ª). */
+    fun parcelar(compra: Lanc, n: Int): List<Lanc> {
+        val padrao = Repo.plano.value.fechamento
+        val zona = ZoneId.systemDefault()
+        val dataCompra = Instant.ofEpochMilli(compra.quando).atZone(zona).toLocalDateTime()
+        val mes1 = Ciclo.mesDe(dataCompra.toLocalDate(), padrao)
+        val cada = compra.valor / n
+        val primeira = compra.valor - cada * (n - 1)
+        val grupo = "PARC|" + (compra.chave ?: compra.id)
+        return (1..n).map { k ->
+            val desc = "${compra.desc} ($k/$n)"
+            if (k == 1) compra.copy(valor = primeira, desc = desc, chave = compra.chave?.let { "$it|1/$n" }, grupo = grupo)
+            else {
+                // Mesmo dia da compra nos meses seguintes; se esse dia cair em outro ciclo da fatura,
+                // usa um dia no meio do ciclo certo.
+                val alvo = mes1.plusMonths((k - 1).toLong())
+                var d = dataCompra.plusMonths((k - 1).toLong())
+                if (Ciclo.mesDe(d.toLocalDate(), padrao) != alvo) d = Ciclo.fim(alvo, padrao).minusDays(5).atTime(12, 0)
+                compra.copy(
+                    id = Repo.novoId(), valor = cada, desc = desc,
+                    quando = d.atZone(zona).toInstant().toEpochMilli(),
+                    origem = "previsto", pendente = false, grupo = grupo,
+                    chave = "PREV|${compra.cartao}|$cada|$k/$n|${compra.chaveLoja}",
+                )
+            }
+        }
+    }
+
+    /** Prefixos de maquininha/intermediador que não fazem parte do nome da loja. */
+    private val PREFIXO = Regex("""^(?:MP|PG|PAG|EBN|EC|SUMUP|SUM|STONE|CIELO|PICPAY|PP)\s*\*\s*""", RegexOption.IGNORE_CASE)
+
+    private fun compra(g: List<String>, origem: String): Lanc? {
+        val cartao = g[1]
+        val (dd, mm, aaaa, hh, mi) = listOf(g[2], g[3], g[4], g[5], g[6]).map { it.toInt() }
+        val valor = centavos(g[7]) ?: return null
+        val bruto = g[9].trim()
+        // Loja e cidade vêm separadas por vários espaços; telefones no fim são removidos.
+        val partes = bruto.split(Regex("\\s{2,}"))
+        var loja = if (partes.size >= 2) partes.dropLast(1).joinToString(" ") else semCidade(bruto)
+        loja = loja.replace(Regex("""\s*\+?\d{8,}\s*$"""), "").trim().ifEmpty { bruto }
+        val quando = try {
+            LocalDateTime.of(aaaa, mm, dd, hh, mi).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        } catch (e: Exception) { return null }
+        val ck = chaveLoja(loja)
+        return Lanc(
+            id = Repo.novoId(),
+            tipo = Tipo.GASTO,
+            valor = valor,
+            quando = quando,
+            desc = bonito(loja.replace(PREFIXO, "").ifBlank { loja }),
+            cat = Repo.sugerirCategoria(ck, loja.uppercase()),
+            origem = origem,
+            chave = "C|$cartao|%04d%02d%02d%02d%02d|$valor".format(aaaa, mm, dd, hh, mi),
+            cartao = cartao,
+            chaveLoja = ck,
+            fixo = Repo.ehLojaFixa(ck),
+        )
+    }
 
     /** Pix do app Bradesco (recebido = entrada, enviado = gasto). */
     fun pix(pacote: String, titulo: String, texto: String, postado: Long): Lanc? {
